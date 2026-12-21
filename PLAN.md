@@ -1,0 +1,544 @@
+# Real-Time Instant-Payment & Mobile-Wallet Fraud Detection — Implementation Plan
+
+> Review changes are listed in **§0** and applied in place below. Where §0 and the body disagree, §0 wins.
+
+---
+
+## 0. Review Notes (read first)
+
+1. **No made-up numbers.** Every metric in §7 is a `TBD` placeholder until a real run produces it.
+   Acceptance criteria that promised a specific *model gain* (e.g. "GNN +15 pp") are now *measurement
+   tasks*: report the gain, whatever it is. Interviewers ask "how did you get this number?".
+2. **Simulator circularity guard.** Because we design the data, we could tune it until the GNN wins.
+   To prevent that: freeze `simulator v1` (config + code tag) **before** training any graph model, and
+   never change it to improve a result. Any later change is `v2` and every model is re-run on it.
+3. **External validity.** Add Phase 2b: re-run the tabular pipeline on **IEEE-CIS Fraud Detection**
+   (real e-commerce data) and the graph layer on the **Elliptic** Bitcoin dataset. Synthetic results
+   alone are weak evidence; this shows the methods hold on real data.
+4. **Label-maturity gap, also at first training.** Do not label recent, still-unreported frauds as `0`
+   (that is label noise). Train on events up to `T_train − 7 days` with labels as known at `T_train`;
+   the same applies to the calibration window (labels as known at Day 59 → calibrate on events ≤ Day 52).
+5. **Feature parity is exact.** No HyperLogLog and no RedisBloom (needs Redis Stack, not plain Redis).
+   Use exact Sets / Sorted Sets in both backends, so `InMemoryBackend == RedisBackend` can hold.
+6. **One graph refresh cadence.** Online graph/GNN features refresh on the **same cadence** used offline
+   (default 1 min for both). A 10 s online refresh vs. 15 min offline snapshots is train/serve skew.
+   The HITL instant update stays, as an explicit rule-layer flag outside the model.
+7. **Thin slice first.** End of Phase 1 must include a minimal end-to-end path (simulator → features →
+   LightGBM → FastAPI `/score`, no Kafka yet), so there is always something runnable.
+8. **Realistic targets.** Simulator speed is not an acceptance criterion; the requirement is
+   *bit-identical output for the same seed*. Latency is checked locally with Locust, not gated in CI
+   (shared CI runners are noisy). CI only checks correctness.
+9. **Currency.** Work in EGP throughout (the Egyptian instant-payment setting); cost constants live in
+   `configs/decision_policy.yaml` and are documented as assumptions.
+10. **PCA/encoders fitted on train only.** The GNN embedding PCA and any encoders are fitted on the
+    training window and frozen into the model artifact.
+11. **GPU for training, CPU for serving.** The dev laptop has an NVIDIA RTX 4050 Laptop GPU (6 GB VRAM),
+    visible inside WSL2. GraphSAGE training and hyperparameter sweeps use it when present
+    (`device = "cuda" if torch.cuda.is_available() else "cpu"`); training runs in the `uv` venv on WSL2
+    directly, not in Docker, so no `nvidia-container-toolkit` is needed. Serving, the stream workers and
+    every Docker image stay CPU-only (single-row scoring is faster on CPU than with a GPU transfer).
+    The project must still run end to end on a CPU-only machine and in CI. GPU kernels are not always
+    deterministic: seed everything, enable `torch.use_deterministic_algorithms(True, warn_only=True)`,
+    and record the device in each run's metadata.
+
+---
+
+## 1. Opinionated Tech Stack
+
+Every component is free, open-source, runs comfortably inside a single 16 GB RAM Windows 11 + WSL2 laptop, and avoids JVM/cluster bloat.
+
+| Layer | Choice | One-Line Justification |
+| :--- | :--- | :--- |
+| **OS & Filesystem** | WSL2 Ubuntu 24.04 (`ext4` under `~/projects/fraud-detection`) | Native Linux POSIX performance and Docker bind-mount I/O without `/mnt/c` 9P filesystem bottlenecks. |
+| **Container Runtime** | Native `docker-ce` + `docker-compose-plugin` inside WSL2 | Eliminates Docker Desktop RAM overhead (~2–3 GB saved) and licensing friction while running containers natively on the WSL2 kernel. |
+| **Python & Packaging** | Python 3.12 + `uv` | Deterministic lockfiles (`uv.lock`) and 20–50x faster dependency resolution and Docker layer builds than Poetry/pip. |
+| **Event Streaming** | **Redpanda** (single-node `--mode dev-container`, 512 MB cap) | 100% Kafka-protocol compatible C++ broker with zero ZooKeeper/JVM overhead and 2-second cold start. |
+| **Stream Client** | `aiokafka` + `msgspec` | High-throughput async consumer/producer paired with C-extension zero-copy struct serialization (5–10x faster than Pydantic JSON). |
+| **Online Feature & Graph Cache** | **Redis 7 (Alpine)** + Lua scripts | Atomic sub-2 ms sliding-window velocity updates (Sorted Sets / Hashes / Sets) and low-latency GraphSAGE embedding lookups. |
+| **Operational & HITL Store** | **PostgreSQL 16 (Alpine)** + `psycopg` (v3 async) | ACID storage for entities, decision logs, the analyst review queue, and point-in-time `fraud_labels` feedback. |
+| **Offline Analytical Engine** | **DuckDB** + Apache Parquet | Serverless vectorized SQL/columnar storage to slice millions of simulated events on a laptop without Spark. |
+| **Tabular Model & Calibration** | **LightGBM** + `scikit-learn` (`IsotonicRegression`) | Best-in-class tabular GBDT accuracy/speed, paired with isotonic probability calibration required for expected-cost math. |
+| **Graph & GNN Layer** | **NetworkX / SciPy CSR** + **PyTorch Geometric (`GraphSAGE`)** (CUDA for training when available, CPU for nearline inference) | Lightweight structural centrality (PageRank, Leiden via `igraph`/`leidenalg`) plus inductive heterogeneous GNN embeddings; GPU speeds up training but is never required (§0.11). |
+| **Hot-Path Model Inference** | **ONNX Runtime** (CPU, `intra_op_num_threads=1`) | Removes Python/LightGBM Gil/wrapper overhead, scoring single-row feature vectors in <1 ms p99 under concurrent load. |
+| **Explainability** | `shap` (`TreeExplainer`) | Exact fast TreeSHAP feature attributions computed selectively on `REVIEW`/`BLOCK` decisions to preserve p99 latency. |
+| **Serving API** | **FastAPI** + `uvicorn` (`uvloop` + `httptools`) | Async Python HTTP layer capable of >1,000 RPS and <25 ms p99 when backed by pipelined Redis and ONNX Runtime. |
+| **Load Testing** | **Locust** | Python-native load generator allowing scripted payment traffic mixes and automated p99 SLA assertions in CI. |
+| **Analyst Dashboard** | **Streamlit** + **PyVis** | Rapid pure-Python case queue UI with interactive HTML/JS 2-hop fraud-ring ego-graphs and human-in-the-loop action forms. |
+| **Observability** | **Prometheus** + **Grafana** (declarative YAML/JSON) | Auto-provisioned real-time dashboards for p50/p95/p99 latency, alert budget burn, and custom hourly SciPy PSI drift gauges. |
+| **Code Quality & CI** | `ruff` + `mypy` + `pytest` + **GitHub Actions** | Fast linting, strict static typing, point-in-time leakage tests, and containerized smoke tests on every push. |
+
+---
+
+## 2. Repository Layout
+
+```text
+~/projects/fraud-detection/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                      # Lint, mypy, leakage/parity unit tests, API latency smoke test
+├── configs/
+│   ├── simulator.yaml                  # Population sizes, seeds, fraud rates, delay & drift schedules
+│   ├── features.yaml                   # Window durations (1m, 5m, 1h, 24h, 30d), decay half-lives
+│   ├── model_lgbm.yaml                 # LightGBM & Optuna search space
+│   ├── model_gnn.yaml                  # GraphSAGE dimensions, hops, micro-batch refresh cadence
+│   └── decision_policy.yaml            # Cost matrix ($ values) and daily analyst alert budget (K=250)
+├── deploy/
+│   ├── docker/
+│   │   ├── Dockerfile.api              # Minimal FastAPI + ONNX Runtime image
+│   │   ├── Dockerfile.worker           # Stream consumer + PyG nearline graph updater + monitor
+│   │   └── Dockerfile.dashboard        # Streamlit + PyVis UI image
+│   ├── grafana/
+│   │   ├── provisioning/               # Auto-wired Prometheus datasource & dashboard providers
+│   │   └── dashboards/
+│   │       ├── realtime_serving.json   # RPS, p50/p95/p99 latency, APPROVE/REVIEW/BLOCK split
+│   │       └── drift_and_fraud.json    # Feature PSI, Score PSI, alert budget utilization, matured PR-AUC
+│   ├── postgres/
+│   │   └── init_schema.sql             # Entities, transactions, review_queue, fraud_labels DDL + indexes
+│   └── prometheus/
+│       └── prometheus.yml              # Scrape configs for api and worker metrics endpoints
+├── data/                               # Git-ignored local artifacts
+│   ├── raw/                            # Simulated 90-day Parquet event & ground-truth logs
+│   ├── processed/                      # Point-in-time offline feature matrices (train/val/test)
+│   └── registry/                       # Exported model.onnx, calibrator.pkl, reference_profile.json
+├── src/
+│   ├── common/
+│   │   ├── schemas.py                  # msgspec Structs & Pydantic schemas for events/decisions
+│   │   ├── config.py                   # Typed YAML config loader
+│   │   └── logging.py                  # Structured JSON logging + Prometheus metric definitions
+│   ├── simulator/
+│   │   ├── clock.py                    # Seeded heapq discrete-event clock
+│   │   ├── entities.py                 # Users, wallets/accounts, devices, merchants, geo-grid
+│   │   ├── legit_agents.py             # Diurnal/weekly rhythms, payday spikes, organic travel/device churn
+│   │   ├── fraud_agents.py             # ATO, Card Testing, 3-4 hop Mule Chains, APP Push-Payment Scams
+│   │   ├── label_delay.py              # Scenario-specific chargeback/report delay distributions
+│   │   ├── drift.py                    # Day-75 tactic shift controller (low-and-slow, split drains, device rotation)
+│   │   └── runner.py                   # Offline 90-day batch generator + live Redpanda traffic replay mode
+│   ├── features/
+│   │   ├── state_backend.py            # Abstract StateBackend: InMemoryBackend (offline) & RedisBackend (online)
+│   │   ├── lua/
+│   │   │   └── atomic_velocity.lua     # Single-RTT Redis Sorted-Set/Hash/Set read-and-update script
+│   │   ├── processor.py                # SINGLE SOURCE OF TRUTH: pure-Python online feature extraction
+│   │   └── offline_replay.py           # Chronological stream replayer emitting point-in-time Parquet
+│   ├── graph/
+│   │   ├── builder.py                  # Temporal heterogeneous graph (Account, Device, Merchant) with reported_at guard
+│   │   ├── structural.py               # Degree ratios, Personalized PageRank, Leiden communities, BFS fraud distance
+│   │   ├── gnn_model.py                # PyG HeteroGraphSAGE architecture (16-d embedding + mule probability head)
+│   │   └── gnn_trainer.py              # Temporal snapshot training & inductive cold-start fallback export
+│   ├── models/
+│   │   ├── rules_baseline.py           # Deterministic rule engine baseline (velocity/amount/new-device rules)
+│   │   ├── train_lgbm.py               # Point-in-time dataset builder (respecting reported_at), Optuna, LightGBM
+│   │   ├── calibrate.py                # Out-of-fold / validation Isotonic calibration
+│   │   ├── export_onnx.py              # LightGBM -> ONNX compilation + parity assertion (<1e-5 diff)
+│   │   └── evaluate.py                 # PR-AUC, Recall@Budget, $-Saved, cost curves, scenario & drift reports
+│   ├── decisioning/
+│   │   ├── cost_engine.py              # Expected-cost matrix + Lagrangian shadow-price alert budget controller
+│   │   └── reason_codes.py             # TreeSHAP top-5 attribution -> human-readable analyst explanations
+│   ├── serving/
+│   │   ├── app.py                      # FastAPI lifespan, Redis pool, ONNX session, aiokafka producer
+│   │   └── routes.py                   # POST /v1/score, POST /v1/feedback, GET /v1/cases, GET /health
+│   ├── streaming/
+│   │   ├── sink_consumer.py            # Redpanda -> Postgres batch writer (transactions & review_queue)
+│   │   └── graph_worker.py             # Redpanda -> incremental sliding graph + 1-min micro-batch GraphSAGE -> Redis
+│   ├── monitoring/
+│   │   ├── drift.py                    # Hourly PSI & Wasserstein calculator + matured cohort PR-AUC tracker
+│   │   └── retrain_trigger.py          # Automated policy check + Champion/Challenger retraining pipeline
+│   └── dashboard/
+│       ├── app.py                      # Streamlit case queue, SHAP waterfall, confirm/reject feedback loop
+│       └── ring_viz.py                 # PyVis 2-hop interactive ego-graph builder
+├── tests/
+│   ├── test_no_leakage.py              # Proves future events & unreported labels have zero effect on past features
+│   ├── test_feature_parity.py          # Proves InMemoryBackend == RedisBackend bit-for-bit on 1,000 random events
+│   ├── test_cost_decisioning.py        # Verifies cost boundaries and alert-budget shadow price convergence
+│   ├── test_api_integration.py         # End-to-end scoring + HITL feedback loop integration test
+│   └── locustfile.py                   # 500 RPS load test asserting p99 < 50 ms
+├── docker-compose.yml                  # One-command full stack orchestration (+ --profile demo live generator)
+├── Makefile                            # Developer shortcuts: make simulate, make train, make up, make loadtest
+├── pyproject.toml                      # uv dependencies, ruff, mypy, pytest settings
+└── README.md                           # Architecture Mermaid diagrams, benchmark results table, demo GIF
+```
+
+---
+
+## 3. Implementation Phases
+
+### Phase 0: WSL2 Environment & Native Docker Bootstrap
+* **Concrete Tasks**:
+  1. Configure `%UserProfile%\.wslconfig` on Windows (`memory=12GB`, `processors=6`, `swap=4GB`) and enable `systemd=true` in `/etc/wsl.conf` inside Ubuntu 24.04 (`wsl --shutdown` to apply).
+  2. Install native Docker Engine (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`) via the official Ubuntu `apt` repository; add user to `docker` group.
+  3. Install `uv` (`curl -LsSf https://astral.sh/uv/install.sh | sh`), create `~/projects/fraud-detection` on native `ext4`, initialize Python 3.12 virtual environment, and set up `ruff`, `mypy`, `pytest`, and base `docker-compose.yml` (Redpanda, Redis 7, Postgres 16).
+  4. GPU setup for training: confirm `nvidia-smi` works inside WSL2 (Windows driver only; never install a Linux NVIDIA driver in WSL), and add PyTorch as a `uv` extra with two sources: `gpu` (CUDA wheels from the PyTorch index) for local training and `cpu` (CPU wheels) for Docker images and CI.
+* **Deliverable**: Working Linux repository with `uv.lock`, passing CI linters, verified container networking, and a working CUDA-enabled training environment.
+* **Acceptance Criteria**:
+  * `pwd` resolves under `/home/<user>/projects/fraud-detection` (zero `/mnt/c` paths).
+  * `docker compose up -d redpanda redis postgres` starts cleanly using `< 900 MB` total resident RAM (`docker stats`).
+  * `uv run --extra gpu python -c "import torch; print(torch.cuda.is_available())"` prints `True` on the dev laptop, and `uv sync --extra cpu` works on a CPU-only machine.
+* **Main Risks & Mitigations**:
+  * *Risk*: WSL2 `vmmemWSL` consumes all host RAM during PyG/LightGBM training. *Mitigation*: Explicit `memory=12GB` ceiling in `.wslconfig` and container `mem_limit` caps in `docker-compose.yml`.
+
+---
+
+### Phase 1: Agent-Based Simulator, Label Delay, Drift & Tabular Baseline
+* **Concrete Tasks**:
+  1. Build the seeded discrete-event simulator (`src/simulator/`) for **25,000 users**, **30,000 accounts**, **32,000 devices**, and **2,500 merchants/cash-out agents** over **90 simulated days** (~2.0M transactions, ~1.0% fraud rate by count, ~3.8% by dollar volume).
+  2. Encode organic friction (legitimate device upgrades at 1%/month, domestic travel with realistic velocity, occasional first-time P2P dinner splits/marketplace payees) so simple heuristics suffer realistic false positives.
+  3. Implement the 4 fraudster agent classes (**ATO**, **Card Testing**, **3–4 Hop Mule Chains**, **Social-Engineering APP Scams**), scenario-dependent **label delay** (`reported_at = event_ts + delay`), and **Day-75 adversarial drift** (card-testing throttling, split ATO drains after a 6h cooling delay, burner-device rotation on mule rings).
+  4. Build `InMemoryBackend` + `FeatureProcessor` (`src/features/processor.py`) and run chronological replay (`offline_replay.py`) to materialize point-in-time tabular features.
+  5. Implement **Model 0 (Deterministic Rules Engine)** and **Model 1 (Tabular LightGBM + Isotonic Calibration)** trained strictly on Day 15–42 events (7-day maturity gap, §0.4) using only labels where `reported_at <= Day 49 23:59:59`.
+* **Deliverable**: Reproducible 90-day Parquet dataset (`seed=42`), leakage test suite, and baseline evaluation report comparing Rules vs. Tabular LightGBM.
+* **Acceptance Criteria**:
+  * Running `make simulate SEED=42` twice produces identical SHA-256 Parquet checksums (runtime is reported, not gated).
+  * Thin end-to-end slice works: simulator → `FeatureProcessor` → LightGBM → FastAPI `POST /v1/score` (no streaming yet).
+  * `simulator v1` is tagged in git and frozen before Phase 2 starts.
+  * `pytest tests/test_no_leakage.py` passes 100%: mutating future transactions or flipping `is_fraud_truth` on transactions whose `reported_at > event_ts` changes historical features by `0.0`.
+  * Evaluation report compares Rules vs. Tabular LightGBM on Stationary Test (Days 60–74) with PR-AUC, Recall @ 250 alerts/day and a per-scenario breakdown, with bootstrap confidence intervals. The numbers are whatever the run produces; the per-scenario table shows where tabular features fall short.
+* **Main Risks & Mitigations**:
+  * *Risk*: Synthetic fraud patterns are too clean/separable, yielding unrealistic `0.99 PR-AUC` where LightGBM leaves nothing for the GNN to improve. *Mitigation*: Inject realistic noise—APP scam victims transact from their trusted home device/IP, and mule intermediate hops use normal-sized P2P amounts (`$150–$600`) indistinguishable from rent/bill splits without multi-hop flow topology.
+
+---
+
+### Phase 2: Heterogeneous Graph Features & Inductive GraphSAGE
+* **Concrete Tasks**:
+  1. Build temporal heterogeneous graph snapshots (`Account`, `Device`, `Merchant` nodes; `TRANSFERRED_TO`, `PAID_AT`, `USED_DEVICE` time-decayed edges) at 1-minute intervals (Leiden hourly, §0.6) using only transactions `< snapshot_ts` and fraud seed nodes with `reported_at < snapshot_ts`.
+  2. Compute explicit structural features (`src/graph/structural.py`): 1h/24h fan-in/fan-out ratio, flow pass-through velocity (ratio of funds exiting within 30m of arrival), Leiden community reported-fraud rate, Personalized PageRank from known fraud seeds, and truncated 4-hop BFS distance to nearest reported fraud node.
+  3. Implement and train a 2-layer inductive **PyG `HeteroGraphSAGE`** model (`src/graph/gnn_model.py`) with edge log-amount and recency encodings, outputting a scalar `gnn_mule_prob` and a 16-d bottleneck node embedding (`gnn_emb_00..15`), plus a deterministic cold-start self-loop embedding vector for unseen entities. Train on the GPU when available (6 GB VRAM: use PyG `NeighborLoader` mini-batches if full-graph training does not fit), export weights so CPU inference in `graph_worker.py` gives the same embeddings (checked in a test, `atol=1e-4`), and report training time on GPU vs. CPU in the README.
+  4. Train **Model 2 (Tabular + Explicit Graph LightGBM)** and **Model 3 (Full Hybrid: Tabular + Explicit Graph + Payer/Payee GraphSAGE Embeddings + Payer-Payee Embedding Cosine Similarity)**; compile Model 3 to ONNX.
+* **Deliverable**: Trained PyG `GraphSAGE` checkpoint, ONNX-exported Hybrid LightGBM model, and ablation benchmark across Models 0, 1, 2, and 3.
+* **Acceptance Criteria**:
+  * Ablation table (Models 0–3) reports the per-scenario recall difference of Model 3 vs. Model 1 at 250 alerts/day with confidence intervals, on the frozen `simulator v1` data. If the graph layer does not help, that is reported honestly, with an analysis of why.
+  * Cold-start inference on unseen accounts executes cleanly without `NaN`s, and ONNX predictions match native LightGBM `predict_proba` within `1e-5` max absolute error.
+* **Main Risks & Mitigations**:
+  * *Risk*: Graph temporal leakage—computing PageRank or GNN message passing over a static full-period graph leaks future edges and unreported fraud labels. *Mitigation*: Strictly rolling causal graph snapshots during offline feature materialization (`edge.ts < snapshot_ts` and `fraud_seed.reported_at < snapshot_ts`) verified by temporal perturbation unit tests.
+
+---
+
+### Phase 2b: External Validation on Real Public Data
+* **Concrete Tasks**:
+  1. Run the Model 1 pipeline (temporal split, calibration, Recall@Budget, cost curves) on **IEEE-CIS Fraud Detection** (Kaggle) using its `TransactionDT` ordering.
+  2. Run the graph pipeline (structural features + GraphSAGE) on the **Elliptic** Bitcoin dataset with its time-step split.
+* **Deliverable**: `reports/external_validation.md` with results next to the synthetic ones.
+* **Acceptance Criteria**: Both runs reproducible from `make external`; results reported as-is.
+* **Main Risk**: Datasets need a Kaggle account / manual download. *Mitigation*: Documented download step; data git-ignored.
+
+---
+
+### Phase 3: Redpanda Streaming, Online Feature Parity & <50 ms Serving API
+* **Concrete Tasks**:
+  1. Implement `RedisBackend` (`src/features/state_backend.py`) backed by `atomic_velocity.lua`, maintaining rolling ZSET windows, EWMA spend baselines, exact distinct-sender/device sets (no HyperLogLog, no Bloom filters), and device history under exact parity with `InMemoryBackend`.
+  2. Build the Redpanda stream topology (`events.auth`, `events.payments`, `events.labels`, `events.decisions`) and two async workers:
+     * `sink_consumer.py`: Persists scored transactions and high-risk `REVIEW` cases into PostgreSQL.
+     * `graph_worker.py`: Maintains an in-memory 30-day sliding CSR/PyG graph fed by Redpanda, running 1-minute micro-batch 2-hop `GraphSAGE` inference on touched ego-graphs and PageRank/BFS refreshes (same 1-minute cadence as the offline snapshots; Leiden communities hourly in both) and pushing updated `[graph_feats, gnn_mule_prob, gnn_emb_00..15]` hashes into Redis.
+  3. Build the FastAPI service (`POST /v1/score`): single pipelined Redis call (fetch payer/payee online state + cached graph embeddings + atomically record attempt) $\rightarrow$ `FeatureProcessor` $\rightarrow$ ONNX Runtime inference + Isotonic calibration $\rightarrow$ Cost Decision Engine $\rightarrow$ selective TreeSHAP (only on `REVIEW`/`BLOCK`) $\rightarrow$ async Redpanda publish.
+  4. Write `tests/test_feature_parity.py` and `tests/locustfile.py`.
+* **Deliverable**: Real-time streaming feature pipeline, nearline GNN embedding updater, FastAPI scoring microservice, and Locust benchmark report.
+* **Acceptance Criteria**:
+  * **100% Feature Parity**: Replaying 1,000 chronologically ordered transactions through `InMemoryBackend` vs. live `RedisBackend` produces identical feature vectors (`np.allclose(..., atol=1e-6)`).
+  * **Latency SLA**: Under sustained **500 RPS** Locust load on WSL2, `POST /v1/score` achieves **p50 < 10 ms**, **p95 < 25 ms**, **p99 < 50 ms**, and **0% error rate**.
+* **Main Risks & Mitigations**:
+  * *Risk*: Synchronous TreeSHAP calculation or multi-key Redis round-trips push p99 above 50 ms. *Mitigation*: Consolidate all Redis reads/writes into one pipelined Lua call (~2 ms), pin ONNX `intra_op_num_threads=1` to eliminate OpenMP thread-pool contention across Uvicorn workers, and execute TreeSHAP *only* on the ~1.5% of traffic routed to `REVIEW` or `BLOCK`.
+
+---
+
+### Phase 4: Cost-Optimal Decisioning, Analyst Dashboard & HITL Feedback Loop
+* **Concrete Tasks**:
+  1. Implement the **Cost-Sensitive Decision Engine** (`src/decisioning/cost_engine.py`) selecting among `APPROVE`, `REVIEW`, and `BLOCK` using calibrated probability $\hat{p}$, transaction amount $A$, and a dynamically updated Lagrangian shadow price $\lambda_{\text{queue}}$ enforcing the **250 alerts/day** analyst budget.
+  2. Build TreeSHAP-to-English reason code translation (`reason_codes.py`) mapping top feature contributions into analyst-friendly explanations with observed values.
+  3. Build the **Streamlit Analyst Dashboard** (`src/dashboard/app.py`):
+     * **Queue Tab**: Pending `REVIEW` cases sorted by Expected Fraud Loss ($\hat{p} \cdot A$) with SLA timers and scenario risk badges.
+     * **Investigation View**: Transaction metadata, payer vs. payee baseline comparison, top-5 SHAP waterfall chart, and an embedded **PyVis interactive 2-hop fraud-ring graph** highlighting money-flow timing (`+4m`, `+11m`), shared devices, and cash-out hubs.
+     * **HITL Action Panel**: `[Confirm Fraud — Block & Freeze]` / `[Approve Legitimate — Release]` buttons with typology selector.
+  4. Wire `POST /v1/feedback`: inserts confirmed label into Postgres `fraud_labels` (`reported_at = NOW()`, `label_source = 'ANALYST_REVIEW'`) and emits `events.labels` to Redpanda so `graph_worker` immediately seeds Personalized PageRank / shortest-path-to-fraud and Redis blocklists the confirmed mule/device within `< 2 seconds`.
+* **Deliverable**: Cost-optimal policy engine, interactive Streamlit investigation UI, and closed-loop real-time label propagation.
+* **Acceptance Criteria**:
+  * Cost-optimal amount-aware policy increases **Net Money Saved ($)** by `>= 12%` over a static probability threshold at the exact same 250 alerts/day budget.
+  * Clicking `[Confirm Fraud]` on Hop 2 of an active mule chain in Streamlit updates the downstream beneficiary's `shortest_path_to_fraud` in Redis within `< 2 seconds`, causing Hop 3 (`WALLET_CASH_OUT`) to auto-transition from `APPROVE`/`REVIEW` to `BLOCK` in an automated integration test (`test_api_integration.py`).
+* **Main Risks & Mitigations**:
+  * *Risk*: PyVis freezes the browser if an ego-graph touches a super-node merchant (e.g., 5,000 edges to a telecom utility). *Mitigation*: Exclude high-degree verified `Merchant` nodes (`degree > 100`) as expansion pivots during 2-hop traversal—render them as leaf nodes without expanding their other customers.
+
+---
+
+### Phase 5: Drift Monitoring, Automated Retraining, Docker Compose & CI
+* **Concrete Tasks**:
+  1. Instrument FastAPI and stream workers with Prometheus metrics; build `monitoring/drift.py` to compute hourly **PSI** on the top 15 SHAP features, **PSI + Wasserstein distance** on model scores, daily alert-budget utilization, and **matured 7-day PR-AUC / Recall@Budget**, exporting all gauges to Prometheus.
+  2. Author declarative Grafana provisioning (`deploy/grafana/`) for two zero-click dashboards (`realtime_serving.json` and `drift_and_fraud.json`).
+  3. Implement `retrain_trigger.py`: triggers when Score PSI `> 0.20` (3 consecutive windows), `>= 3` top features exceed PSI `0.25`, or matured Recall@Budget drops `> 10%`. Runs Champion/Challenger retraining on the latest matured rolling window (`reported_at <= T_retrain`) and hot-swaps the ONNX artifact in `data/registry/` + signals FastAPI `/v1/reload` only if Challenger beats Champion in Net Money Saved on the recent matured holdout.
+  4. Finalize single-command `docker-compose.yml` (including `--profile demo` running `simulator/runner.py --live --tps 30`), GitHub Actions CI workflow (`.github/workflows/ci.yml`), and portfolio `README.md` with architecture diagrams, benchmark tables, and recorded demo GIF.
+* **Deliverable**: Self-contained containerized stack, Grafana monitoring suite, Champion/Challenger drift-recovery loop, green CI pipeline, and finished README.
+* **Acceptance Criteria**:
+  * Fresh clone + `docker compose --profile demo up --build -d` brings all 9 containers healthy within `90 seconds` with live metrics streaming in Grafana and cases populating in Streamlit.
+  * When replaying the **Day-75 Adversarial Drift** window, the monitoring worker detects `PSI > 0.25`, triggers automated retraining, and the report shows the post-drift Recall@Budget of the static vs. retrained model on Days 83–90 (measured, not targeted).
+  * GitHub Actions CI runs lint, type, unit, leakage and parity tests (no latency gate; latency is benchmarked locally with Locust and recorded in the README).
+* **Main Risks & Mitigations**:
+  * *Risk*: Retraining immediately after drift onset (e.g., Day 76) trains on mostly *unreported* drifted frauds because of label delay, teaching the Challenger that new attacks are legitimate! *Mitigation*: Enforce a **48-hour right-censoring buffer** on negative labels during retraining (exclude recent unconfirmed `APPROVE` transactions `< 48h` old from negatives while immediately including fast confirmed `ANALYST_REVIEW` and early-ATO `reported_at` positives).
+
+---
+
+## 4. Data Schema
+
+### 4.1 Streaming Transaction Event (`events.payments` on Redpanda)
+Serialized via `msgspec.Struct` (JSON UTF-8 wire format for easy inspection).
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `transaction_id` | `UUID` | Unique idempotency & event identifier. |
+| `event_ts` | `TIMESTAMPTZ` (ISO-8601 ms) | Exact transaction initiation timestamp (event time, never wall-clock processing time). |
+| `channel` | `ENUM` | `P2P_INSTANT`, `WALLET_CASH_IN`, `WALLET_CASH_OUT`, `CARD_ECOM`, `CARD_POS`. |
+| `payer_account_id` | `VARCHAR(36)` | Originating wallet/bank account ID. |
+| `payer_user_id` | `VARCHAR(36)` | Originating customer ID. |
+| `payee_id` | `VARCHAR(36)` | Destination `account_id` (for `P2P_INSTANT`) or `merchant_id` (for `CARD_*` / `WALLET_CASH_*`). |
+| `payee_type` | `ENUM` | `ACCOUNT`, `MERCHANT`, `CASH_OUT_AGENT`. |
+| `amount` | `NUMERIC(12,2)` | Transaction amount in EGP. |
+| `currency` | `CHAR(3)` | ISO currency code (`EGP`). |
+| `payer_balance_before` | `NUMERIC(12,2)` | Available wallet/account balance immediately prior to transaction. |
+| `device_id` | `VARCHAR(36)` | Device fingerprint hash (`NULL` for physical `CARD_POS`). |
+| `ip_address` | `INET` | Client IPv4/IPv6 address (`24`-bit subnet prefix extracted for features). |
+| `ip_lat`, `ip_lon` | `FLOAT4`, `FLOAT4` | GeoIP resolved coordinates at transaction time. |
+| `mcc` | `CHAR(4)` | Merchant Category Code (`4829` Wire/P2P, `6011` ATM/Cash-Out, `5816` Digital Goods, etc.). |
+| `auth_method` | `ENUM` | `BIOMETRIC`, `PIN`, `OTP_SMS`, `CARD_CVV`, `NONE`. |
+| `session_age_sec` | `INT4` | Seconds elapsed since `auth.login` event opened the current app session. |
+| `failed_auth_count_15m` | `INT2` | Failed PIN/OTP attempts on this account in the preceding 15 minutes. |
+
+### 4.2 PostgreSQL Entity, Decision & Point-in-Time Label Tables (`deploy/postgres/init_schema.sql`)
+
+```sql
+-- 1. Accounts / Mobile Wallets
+CREATE TABLE accounts (
+    account_id          VARCHAR(36) PRIMARY KEY,
+    user_id             VARCHAR(36) NOT NULL,
+    created_at          TIMESTAMPTZ NOT NULL,
+    kyc_tier            SMALLINT NOT NULL,          -- 1: Basic Wallet, 2: Full ID, 3: Salary-Verified
+    home_lat            REAL NOT NULL,
+    home_lon            REAL NOT NULL,
+    declared_monthly_inc NUMERIC(12,2),
+    account_status      VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' -- ACTIVE, FROZEN, BLOCKED
+);
+
+-- 2. Devices
+CREATE TABLE devices (
+    device_id           VARCHAR(36) PRIMARY KEY,
+    os_family           VARCHAR(16) NOT NULL,       -- ANDROID, IOS, WEB
+    is_emulator         BOOLEAN NOT NULL DEFAULT FALSE,
+    first_seen_at       TIMESTAMPTZ NOT NULL
+);
+
+-- 3. Merchants & Cash-Out Agents
+CREATE TABLE merchants (
+    merchant_id         VARCHAR(36) PRIMARY KEY,
+    mcc                 CHAR(4) NOT NULL,
+    merchant_type       VARCHAR(16) NOT NULL,       -- MERCHANT, CASH_OUT_AGENT
+    registered_at       TIMESTAMPTZ NOT NULL,
+    city_lat            REAL NOT NULL,
+    city_lon            REAL NOT NULL
+);
+
+-- 4. Scored Transactions & Decision Audit Log
+CREATE TABLE transactions (
+    transaction_id      UUID PRIMARY KEY,
+    event_ts            TIMESTAMPTZ NOT NULL,
+    channel             VARCHAR(20) NOT NULL,
+    payer_account_id    VARCHAR(36) NOT NULL REFERENCES accounts(account_id),
+    payee_id            VARCHAR(36) NOT NULL,
+    payee_type          VARCHAR(16) NOT NULL,
+    amount              NUMERIC(12,2) NOT NULL,
+    payer_balance_before NUMERIC(12,2) NOT NULL,
+    device_id           VARCHAR(36),
+    ip_subnet_24        CIDR,
+    ip_lat              REAL,
+    ip_lon              REAL,
+    mcc                 CHAR(4) NOT NULL,
+    raw_lgbm_score      REAL NOT NULL,
+    calibrated_prob     REAL NOT NULL,
+    gnn_mule_prob       REAL NOT NULL,
+    expected_cost_usd   NUMERIC(10,2) NOT NULL,
+    decision            VARCHAR(12) NOT NULL,       -- APPROVE, REVIEW, BLOCK
+    model_version       VARCHAR(32) NOT NULL,
+    latency_ms          REAL NOT NULL
+);
+CREATE INDEX idx_txns_event_ts ON transactions (event_ts);
+CREATE INDEX idx_txns_payer_ts ON transactions (payer_account_id, event_ts);
+CREATE INDEX idx_txns_payee_ts ON transactions (payee_id, event_ts);
+
+-- 5. Analyst Review Queue (populated when decision = 'REVIEW')
+CREATE TABLE review_queue (
+    transaction_id      UUID PRIMARY KEY REFERENCES transactions(transaction_id),
+    queued_at           TIMESTAMPTZ NOT NULL,
+    priority_loss_usd   NUMERIC(12,2) NOT NULL,     -- calibrated_prob * amount
+    shap_reasons_json   JSONB NOT NULL,             -- Top-5 structured reason codes
+    review_status       VARCHAR(16) NOT NULL DEFAULT 'PENDING', -- PENDING, CONFIRMED_FRAUD, FALSE_POSITIVE
+    reviewed_at         TIMESTAMPTZ,
+    analyst_notes       TEXT
+);
+CREATE INDEX idx_queue_pending_priority ON review_queue (review_status, priority_loss_usd DESC);
+
+-- 6. Point-in-Time Fraud Labels Table (CRITICAL FOR LABEL-DELAY CORRECTNESS)
+CREATE TABLE fraud_labels (
+    label_id            BIGSERIAL PRIMARY KEY,
+    transaction_id      UUID NOT NULL REFERENCES transactions(transaction_id),
+    event_ts            TIMESTAMPTZ NOT NULL,       -- When the payment occurred
+    reported_at         TIMESTAMPTZ NOT NULL,       -- When fraud/legit confirmation became KNOWN
+    is_fraud            BOOLEAN NOT NULL,
+    fraud_typology      VARCHAR(24),                -- ATO, CARD_TESTING, MULE_HOP, APP_SCAM, NULL
+    label_source        VARCHAR(24) NOT NULL,       -- CHARGEBACK, VICTIM_REPORT, ANALYST_REVIEW, CUSTOMER_DISPUTE_FP
+    CONSTRAINT chk_no_time_travel CHECK (reported_at >= event_ts)
+);
+CREATE INDEX idx_labels_reported_at ON fraud_labels (reported_at);
+CREATE UNIQUE INDEX idx_labels_txn_source ON fraud_labels (transaction_id, label_source);
+```
+
+> **Simulator Ground-Truth Separation**: The simulator writes an evaluation-only `data/raw/ground_truth_eval.parquet` (`transaction_id`, `is_fraud_truth`, `fraud_scenario`, `ring_id`, `hop_index`). **No code under `src/features/`, `src/graph/`, `src/models/train_lgbm.py`, or `src/serving/` is permitted to import or read `ground_truth_eval.parquet`** (enforced via an AST import lint check in `tests/test_no_leakage.py`). Only `src/models/evaluate.py` reads it to score final predictions.
+
+---
+
+## 5. Feature Specification & Offline/Online Parity Architecture
+
+### 5.1 Guaranteeing Zero Offline/Online Skew
+1. **Groups A–D (40 Online Features)**: Implemented *once* in `FeatureProcessor.extract(event, entity_state) -> Float32Array` (`src/features/processor.py`).
+   * **Strict `< event_ts` Invariant**: Both `InMemoryBackend` (used during offline chronological Parquet replay) and `RedisBackend` (used by FastAPI via `atomic_velocity.lua`) execute **Read-Before-Write**: rolling window sums/counts are read strictly over `[event_ts - window, event_ts)`, features are computed, and *only then* is the current transaction appended to state.
+2. **Groups E–F (12 Nearline/Batch Graph & GNN Features)**:
+   * **Online**: Asynchronously computed every **1 minute** (ego-graph `GraphSAGE`, local degree ratios, Personalized PageRank, 4-hop BFS fraud distance) and **hourly** (Leiden community fraud rate) by `graph_worker.py` and cached in Redis hash `graph:acct:{account_id}` with its `computed_at` timestamp. Only payer/payee interactions (e.g., `emb_cosine_sim`) are computed synchronously in `FeatureProcessor`.
+   * **Offline**: Materialized at matching discrete causal checkpoints (`snapshot_ts` every 1 minute during replay; Leiden hourly) and joined to transactions via DuckDB `ASOF JOIN` (`txn.event_ts > graph_snap.snapshot_ts`), mimicking the exact staleness profile of the Redis cache in production.
+
+### 5.2 Complete Grouped Feature List (52 Features)
+
+| Group | Feature Name(s) | Mode (Cadence) | Fraud Signal Targeted |
+| :--- | :--- | :--- | :--- |
+| **A. Stateless Context (8)** | `amount_log1p`, `channel_id`, `mcc_risk_tier`, `auth_method_id` | **Online** (Sync) | Base risk across cash-out vs. POS vs. P2P. |
+| | `balance_drain_ratio` (`amount / max(balance_before, 1)`) | **Online** (Sync) | **ATO**: sudden 75–99% account balance wipeout. |
+| | `is_round_amount` (`amount % 50 == 0`), `sub_5_dollar_flag` | **Online** (Sync) | **APP Scam / Mule** round transfers; **Card Testing** micro-probes. |
+| | `hour_sin`, `hour_cos`, `is_weekend` | **Online** (Sync) | Overnight 02:00–05:00 ATO drains vs. daytime organic norms. |
+| **B. Payer Velocity & Baselines (14)** | `payer_txn_count_{1m, 5m, 1h, 24h}` (4 feats) | **Online** (Redis ZSET) | **Card Testing** high-frequency bursts & **ATO** split drains. |
+| | `payer_amt_sum_{5m, 1h, 24h}` (3 feats) | **Online** (Redis ZSET) | Cumulative velocity spikes across split transfers. |
+| | `payer_amt_vs_30d_ewma_ratio`, `payer_amt_zscore_30d` (2 feats) | **Online** (Redis Hash EWMA) | **APP Scam & ATO**: transfer 8–20x user's personal baseline. |
+| | `payer_time_since_last_txn_sec` | **Online** (Redis Hash) | Automated sub-10-second bot pacing. |
+| | `payer_inflow_last_30m_sum`, `pass_through_ratio_30m` (`amount / inflow_30m`) | **Online** (Redis ZSET) | **Mule Chain**: money leaves wallet within minutes of arriving! |
+| | `payer_account_age_days`, `payer_kyc_tier` | **Online** (Redis Hash) | Newly opened burner/mule wallets (`age < 7d`, Tier 1). |
+| **C. Device, Session & Geo (9)** | `is_new_device_for_payer`, `payer_device_tenure_hours` | **Online** (Redis Hash) | **ATO**: transaction immediately after binding an unseen device. |
+| | `device_distinct_accounts_24h`, `ip_subnet_distinct_accounts_24h` | **Online** (Redis Set/ZSET) | **Mule Ring / ATO Farm**: 1 device or `/24` IP operating >2 wallets. |
+| | `session_age_sec`, `failed_auth_count_15m` | **Online** (Sync / Redis) | **ATO**: credential stuffing/OTP guessing + instant rush to transfer. |
+| | `geo_distance_from_home_km`, `impossible_travel_speed_kmh` | **Online** (Redis Hash) | **ATO**: login/payment 1,500 km away 10 minutes after prior event. |
+| | `is_emulator` | **Online** (Redis Hash) | Scripted Android emulator farms. |
+| **D. Payee / Beneficiary Risk (9)** | `is_first_time_payee_for_payer`, `payee_relationship_age_days` | **Online** (Redis Set) | **APP Scam & ATO**: almost 100% go to a newly added payee. |
+| | `payee_inflow_txn_count_{1h, 24h}` (2 feats) | **Online** (Redis ZSET) | **APP Scam Collector / Mule Hub**: sudden inbound spike. |
+| | `payee_distinct_senders_{1h, 24h}` (2 feats) | **Online** (Redis Set) | **APP Scam**: 5+ unrelated victims paying the same new account. |
+| | `payee_inflow_amt_sum_24h`, `payee_account_age_days` | **Online** (Redis ZSET/Hash) | Young beneficiary account collecting high volume. |
+| | `payee_cashout_ratio_24h` (`cashout_outflow / total_inflow`) | **Online** (Redis Hash) | **Mule Exit Node**: account converting P2P inflows straight to cash. |
+| **E. Explicit Graph Structure (6)** | `payer_pagerank_fraud_seeded`, `payee_pagerank_fraud_seeded` | **Batch** (1m $\rightarrow$ Redis) | Proximity to confirmed fraud clusters via Personalized PageRank. |
+| | `payer_dist_to_reported_fraud`, `payee_dist_to_reported_fraud` | **Batch** (1m + HITL instant) | Hop count (`1, 2, 3, 4, or 99`) to nearest `reported_at < now` fraud. |
+| | `payee_community_fraud_rate`, `payee_in_out_degree_ratio_7d` | **Nearline/Batch** (hourly) | Leiden dense mule cluster membership & collector-vs-router role. |
+| **F. GraphSAGE Representations (6+16)** | `payer_gnn_mule_prob`, `payee_gnn_mule_prob` | **Nearline** (1m $\rightarrow$ Redis) | Inductive 2-hop GNN probability of mule/scam participation. |
+| | `payer_gnn_emb_pca_{0..7}`, `payee_gnn_emb_pca_{0..7}` (16 feats) | **Nearline** (1m $\rightarrow$ Redis) | Top-8 compressed structural/flow embeddings for payer and payee. |
+| | `payer_payee_gnn_cosine_sim`, `payer_payee_gnn_l2_dist` | **Online** (Sync dot-product) | Structural anomaly when a normal user transacts into a mule neighborhood. |
+
+### 5.3 How Tabular LightGBM and GraphSAGE Combine Within `< 50 ms` p99
+
+```mermaid
+flowchart LR
+    subgraph HotPath["Synchronous Payment Hot Path (p99 < 22 ms)"]
+        REQ["POST /v1/score"] --> REDIS[("Redis 7\n1-RTT Lua Pipeline\n(~2.0 ms)")]
+        REDIS -->|"Velocity State +\nCached Graph/GNN Vectors"| FP["Shared FeatureProcessor\n+ Cosine Sim (~0.8 ms)"]
+        FP --> ONNX["ONNX Runtime LightGBM\n+ Isotonic Calibrator (~1.0 ms)"]
+        ONNX --> COST["Cost & Budget Engine\nAPPROVE / REVIEW / BLOCK"]
+        COST -->|"Only if REVIEW/BLOCK (~1.5%)"| SHAP["TreeSHAP Top-5\n(~4.0 ms conditional)"]
+    end
+
+    subgraph Nearline["Asynchronous Nearline Stream (Off Critical Path)"]
+        COST -.->|"aiokafka async"| RP[["Redpanda\nevents.payments / labels"]]
+        RP --> GW["Graph Worker\n30d Sliding HeteroGraph"]
+        GW -->|"Every 1m: GraphSAGE + PageRank/BFS\nHourly: Leiden"| REDIS
+    end
+```
+
+* **Why this works**: Running 2–3 hop graph queries synchronously during `POST /v1/score` hits high-degree hubs and causes p99 tail spikes $> 300\text{ ms}$. Precomputing inductive `GraphSAGE` embeddings asynchronously on 1-minute micro-batches in `graph_worker.py` keeps the hot path to a constant-time $O(1)$ Redis lookup (`~2 ms`) while ensuring structural signals are never more than ~1 minute stale (identical staleness offline and online).
+* **Mid-Chain Mule Circuit Breaker**: If `graph_worker.py` detects a 3-hop rapid pass-through chain completing *after* Hop 2 was approved, it writes an immediate `mule_hold_flag=1` and updates `dist_to_reported_fraud` on the Hop-3 recipient in Redis, guaranteeing the subsequent `WALLET_CASH_OUT` leg is blocked milliseconds later.
+
+---
+
+## 6. Experiment & Evaluation Protocol
+
+### 6.1 Strict 90-Day Temporal Split & Label-Delay Censoring
+
+```text
+Day 01 ─────── Day 14 │ Day 15 ─────────────── Day 49 │ Day 50 ──── Day 59 │ Day 60 ────── Day 74 │ Day 75 ────────── Day 90
+  [14d Feature/Graph  │   [Train Window: 35 Days]     │ [Val & Calibration]│  [Test Regime 1:     │  [Test Regime 2:
+   Burn-In Warmup]    │   Cutoff T_train = Day 49 EOD │  Cost & λ Tuning   │   Stationary OOT]    │   Adversarial Drift
+  (No model fitting)  │   y=1 ONLY IF reported_at<=49 │  y=1 IF rep<=Day59 │  (Ground-truth eval) │   + Retrain @ ~Day 82]
+```
+
+1. **Label-Delay Enforcement (with maturity gap)**: At $T_{\text{train}} = \text{Day 49 23:59:59}$, training *events* stop at Day 42 (a 7-day maturity gap), and `y_train = 1` **iff** `fraud_labels` has `is_fraud = TRUE AND reported_at <= T_train`. Frauds still unreported at the cutoff mostly fall in the excluded gap instead of becoming noisy `0` labels; the remaining censoring rate is measured and reported. Calibration uses events ≤ Day 52 with labels as known at Day 59.
+2. **Zero-Leakage Verification**:
+   * All velocity/EWMA aggregations use `[t - W, t)` (strictly excluding current transaction).
+   * All graph features (`pagerank_fraud_seeded`, `dist_to_reported_fraud`, `community_fraud_rate`) and `GraphSAGE` training targets at snapshot $S$ only observe fraud seeds with `reported_at < S`.
+3. **Evaluation Against True Ground Truth**: While *models and features* only ever see delayed `reported_at` labels, *offline benchmark scoring* (`evaluate.py`) on Test Regimes 1 and 2 evaluates predictions against complete `ground_truth_eval.parquet` so catching unreported mule hops is accurately rewarded (not penalized as a false positive!).
+
+### 6.2 Four-Tier Ablation Ladder
+Every model is evaluated under the identical cost matrix and **250 alerts/day** review budget:
+* **Model 0 — Deterministic Rules Engine**: Industry-standard threshold rules (e.g., `BLOCK` if `failed_auth_15m >= 3 AND new_device AND amount > $500`; `REVIEW` if `txn_count_5m >= 5` or `first_time_payee AND amount > $1,000`).
+* **Model 1 — Tabular LightGBM**: Trained on Groups A–D (40 online tabular features) + Isotonic calibration.
+* **Model 2 — Tabular + Explicit Graph LightGBM**: Adds Group E (PageRank, BFS fraud distance, Leiden community fraud rate).
+* **Model 3 — Full Hybrid (Tabular + Explicit Graph + GraphSAGE LightGBM)**: Adds Group F (inductive `GraphSAGE` embeddings, mule probability, and payer-payee cosine similarity).
+
+### 6.3 Expected-Cost Math & Analyst Alert Budget ($K = 250\text{/day}$)
+Using calibrated probability $p = \hat{P}(\text{fraud} \mid x)$ and transaction amount $A$. *The `$` constants below are illustrative placeholders; the real values are set in EGP in `configs/decision_policy.yaml` and documented as assumptions (see §0.9).*
+* $C(\text{APPROVE} \mid p, A) = p \cdot (A + \$15.00)$ *(100% principal loss + `$15` dispute/chargeback fee)*
+* $C(\text{REVIEW} \mid p, A, \lambda) = (\$4.50 + \lambda_{\text{queue}}) + (1 - p)(\$1.50 + 0.005A) + p(1 - 0.92)(A + \$15.00)$ *(`$4.50` analyst unit cost + shadow price $\lambda_{\text{queue}}$ + delay friction on good users + 8% analyst miss rate)*
+* $C(\text{BLOCK} \mid p, A) = (1 - p)(\$12.00 + 0.03A)$ *(`$12` support/churn penalty + 3% lost lifetime/interchange value on false declines)*
+
+The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a \mid p, A, \lambda_{\text{queue}})$, where the Lagrangian dual shadow price $\lambda_{\text{queue}} \ge 0$ is solved via bisection on the validation/rolling 24h stream so $\mathbb{E}[\#\text{REVIEW}/\text{day}] = 250$.
+
+### 6.4 Mandatory Evaluation Metrics (Zero "Accuracy" Reporting)
+1. **PR-AUC** (with 95% stratified day-block bootstrap confidence intervals).
+2. **Transaction Recall @ 250 Alerts/Day** and **Dollar Recall (Value Detection Rate) @ 250 Alerts/Day** ($\sum_{\text{caught}} A_i / \sum_{\text{all fraud}} A_i$).
+3. **Precision @ 250 Alerts/Day** (analyst hit rate in the review queue).
+4. **False Positive Decline Rate (FPDR)** on `BLOCK` decisions (target `< 0.15%` of legitimate transactions).
+5. **Net Money Saved ($ / 30 days)** vs. No-Defense and vs. Rules Baseline (Fraud Dollars Prevented $-$ False-Decline Friction Costs $-$ Review Queue Friction & Analyst Labor Costs).
+6. **Expected Cost Curve**: Total business cost ($/day) plotted across daily analyst alert budgets $K \in [50, 100, 250, 500, 1000]$.
+7. **Scenario Breakdown Matrix**: Recall @ 250 alerts/day disaggregated across `ATO`, `CARD_TESTING`, `MULE_HOP_2_4`, and `APP_SCAM`.
+8. **Adversarial Drift Resilience**: Metrics compared across Stationary (Days 60–74), Post-Drift Static Model (Days 75–82), and Post-Retrain Recovered Model (Days 83–90).
+
+---
+
+## 7. Portfolio Showcase (README / CV) & Stretch Goals
+
+### 7.1 What to Feature Prominently in `README.md`
+1. **Above-the-Fold 45-Second Demo GIF**:
+   * *0–10s*: `docker compose --profile demo up -d` terminal boot + Grafana live dashboard showing live RPS, p99 latency and PSI drift gauges.
+   * *10–28s*: Switch to Streamlit Analyst Queue $\rightarrow$ open high-value `EGP 18,500` P2P transfer flagged for `REVIEW` $\rightarrow$ show plain-English TreeSHAP waterfall + **interactive PyVis 2-hop graph** revealing a 3-hop mule chain funneling toward a cash-out agent.
+   * *28–45s*: Click `[Confirm Fraud — Block & Freeze]` $\rightarrow$ live log pane shows Redpanda `events.labels` consumed in `< 1s` and the mule's final `EGP 17,900` `WALLET_CASH_OUT` automatically `BLOCK`ed.
+2. **System Architecture Mermaid Diagram**: Showing the dual-speed real-time Redis/ONNX hot path (`<50 ms`) and nearline Redpanda/PyG GraphSAGE loop, plus the HITL feedback arc.
+3. **Headline Ablation & Business Impact Table** (format your real run outputs like this):
+
+| Model / Policy (Evaluated on OOT Stationary Test, $K=250$ reviews/day) | PR-AUC | Txn Recall @ Budget | Dollar Recall @ Budget | Mule-Hop Recall | Precision @ Queue | Net Saved vs. Rules ($/30d) | Serving p99 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **M0: Deterministic Rules** | TBD | TBD | TBD | TBD | TBD | Baseline | TBD |
+| **M1: Tabular LightGBM** | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| **M2: + Explicit Graph** | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| **M3: + GraphSAGE + Cost-Optimal Policy** | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+
+> Fill only from real runs (`make evaluate`), with confidence intervals. Add the Phase 2b real-data rows.
+
+4. **Drift & Retraining Recovery Plot**: A two-panel matplotlib chart: Score PSI over time with the drift onset (Day 75) and the retraining point, and Recall@Budget for the static vs. retrained model. Numbers come from the run.
+
+### 7.2 CV Bullet Templates (fill `[...]` only with measured results)
+* *Built an end-to-end real-time fraud detection system for instant payments (Redpanda, Redis, FastAPI, ONNX Runtime) serving [N] RPS at [X] ms p99, with tested offline/online feature parity.*
+* *Combined GraphSAGE embeddings and fraud-seeded PageRank with calibrated LightGBM to detect money-mule rings; measured [+X pp] mule-hop recall over a tabular baseline under label-delay-aware temporal splits, and validated the pipeline on IEEE-CIS and Elliptic.*
+* *Designed an expected-cost decision engine under a fixed analyst alert budget, an analyst console with SHAP reason codes and fraud-ring graphs, and drift-triggered retraining.*
+
+### 7.3 High-Value Stretch Goals (Implement After Core Phases Pass)
+1. **Asynchronous LLM Analyst Case Copilot**: Run a local quantized model (`Qwen2.5-3B-Instruct` via Ollama or structured API call) inside `sink_consumer.py` *only* for queued `REVIEW` cases (~250/day, zero hot-path latency impact) to synthesize raw JSON features, TreeSHAP attributions, and 2-hop ego-graph paths into a concise 3-bullet Suspicious Activity Report (SAR) brief in Streamlit.
+2. **Epistemic-Uncertainty Active Learning Budget Split**: Reserve 90% of the daily analyst budget ($225$ cases) for highest Expected Value of Review ($\text{VoR}$), and allocate 10% ($25$ cases) via ensemble tree-variance exploration on high-amount `APPROVE`-borderline transactions to eliminate model blind spots and accelerate adaptation to novel scam tactics.
+3. **Dynamic Step-Up Friction Action (`CHALLENGE_BIO`)**: Expand the 3-action cost matrix to 4 actions by adding an automated biometric/liveness step-up challenge (`$0.40` friction cost, catches 85% of ATOs, 0% of social-engineering APP scams where the victim themselves authenticates), demonstrating nuanced domain distinction between unauthorized ATO and authorized push-payment fraud.
+
+---
+
+## 8. Top Pitfalls & How This Plan Avoids Them
+
+| # | Pitfall | How This Plan Eliminates It |
+| :- | :--- | :--- |
+| **1** | **Future Label Leakage (`is_fraud` Time Travel)**: Training on frauds that occurred before $T_{\text{train}}$ whose chargebacks actually arrived *after* $T_{\text{train}}$, inflating offline PR-AUC by 10–20%. | `fraud_labels` stores both `event_ts` and `reported_at`. Dataset builders enforce `reported_at <= cutoff_ts`, leaving in-flight unreported frauds labeled `0` at training time. |
+| **2** | **Graph Temporal & Seed Leakage**: Computing PageRank, communities, or GNN message passing on the full static transaction graph leaks future edges and future fraud hubs into past transactions. | Causal rolling graph snapshots (`edge.event_ts < snapshot_ts` and `seed.reported_at < snapshot_ts`) joined via DuckDB `ASOF JOIN`, guarded by perturbation tests in `tests/test_no_leakage.py`. |
+| **3** | **Offline/Online Train-Serve Skew**: Writing Pandas/SQL `rolling()` windows for training and rewriting approximate counters in Redis for serving causes silent threshold drift in production. | One shared `FeatureProcessor` class computes all 40 online features against an abstract `StateBackend` (`InMemoryBackend` offline, `RedisBackend` online), verified bit-for-bit (`1e-6`) by `test_feature_parity.py`. |
+| **4** | **Current-Event Self-Inclusion**: Updating Redis velocity counters *before* reading features leaks the current transaction into its own baseline (e.g., `zscore` attenuated by itself). | Strict **Read-Before-Write** execution inside `atomic_velocity.lua` and `InMemoryBackend`: window queries strictly evaluate `[event_ts - W, event_ts)` prior to state mutation. |
+| **5** | **GNN Neighborhood Explosion Blowing `<50 ms` p99**: Synchronous 2–3 hop SQL/graph queries hit high-degree merchants or hubs and stall FastAPI workers for hundreds of milliseconds. | Decoupled two-tier architecture: `graph_worker.py` updates inductive `GraphSAGE` embeddings every 1 min off the critical path; FastAPI reads precomputed embeddings from Redis in `O(1)` (~2 ms). |
+| **6** | **Uncalibrated Probabilities in Expected-Cost Math**: Using `scale_pos_weight` or raw GBDT log-odds distorts probability magnitudes by 5–20x, causing cost-matrix formulas $p \cdot A$ to over-block wildly. | LightGBM trains with standard unweighted log-loss (`is_unbalance=False`) to preserve natural log-odds, followed by out-of-time **Isotonic Regression** calibration verified by Brier score & reliability curves. |
+| **7** | **Synchronous TreeSHAP Starving CPU Under Load**: Computing SHAP attributions on 100% of `APPROVE` traffic burns ~80% of serving CPU. | ONNX Runtime (`intra_op_num_threads=1`) scores 100% of traffic in `<1 ms`; `TreeExplainer` runs *only* on the ~1.5% of requests classified as `REVIEW` or `BLOCK`. |
+| **8** | **WSL2 Cross-OS Filesystem & Docker Desktop Bloat**: Keeping code under `/mnt/c/Users/...` slows Docker volume mounts and Parquet builds by 10–20x while Docker Desktop starves laptop RAM. | Phase 0 places the repo on native WSL2 `ext4` (`~/projects/fraud-detection`), caps WSL2 memory in `.wslconfig`, and runs lightweight native Linux `docker-ce` + Redpanda (512 MB cap). |
+
