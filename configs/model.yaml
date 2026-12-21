@@ -1,0 +1,16 @@
+# Days are 1-based and inclusive. Labels are used only as known at the end of the `as_of` day.
+seed: 42
+train: {first_day: 15, last_day: 42, labels_as_of_day: 49}       # 7-day maturity gap
+early_stop: {first_day: 43, last_day: 46, labels_as_of_day: 59}
+calibrate: {first_day: 47, last_day: 52, labels_as_of_day: 59}
+lightgbm:
+  learning_rate: 0.05
+  num_leaves: 63
+  min_data_in_leaf: 200
+  feature_fraction: 0.8
+  bagging_fraction: 0.8
+  bagging_freq: 1
+  lambda_l2: 5.0
+num_boost_round: 1500
+early_stopping_rounds: 100
+num_threads: 8

@@ -5,7 +5,14 @@ description = "Real-time instant-payment fraud detection with graph-based money-
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi>=0.168.4",
+    "lightgbm>=4.7.0",
+    "msgspec>=0.23.0",
     "numpy>=2.5.5",
+    "polars>=2.2.0",
+    "pyyaml>=6.0.5",
+    "scikit-learn>=1.10.0",
+    "uvicorn>=0.58.0",
 ]
 
 [project.optional-dependencies]
@@ -14,7 +21,13 @@ cpu = ["torch==2.14.1"]
 gpu = ["torch==2.14.1"]
 
 [dependency-groups]
-dev = ["ruff", "mypy", "pytest"]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "types-pyyaml>=6.0.12.20261220",
+    "httpx>=0.29.0",
+]
 
 [tool.uv]
 conflicts = [[{ extra = "cpu" }, { extra = "gpu" }]]
@@ -50,10 +63,15 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 python_version = "3.12"
 strict = true
 files = ["src", "tests", "scripts"]
+mypy_path = "tests"
 
 [[tool.mypy.overrides]]
 module = ["torch", "torch.*"]
 follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["lightgbm.*", "sklearn.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

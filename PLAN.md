@@ -40,6 +40,45 @@
     The project must still run end to end on a CPU-only machine and in CI. GPU kernels are not always
     deterministic: seed everything, enable `torch.use_deterministic_algorithms(True, warn_only=True)`,
     and record the device in each run's metadata.
+12. **Decisions made while building Phase 1.**
+    - `transaction_id` is a 64-bit integer, not a UUID: smaller files and reproducible ids.
+    - Polars replaces DuckDB as the offline engine. It covers the same work, including as-of joins.
+    - Windows: train on days 15-42 (labels known on day 49), early stopping on 43-46 and calibration
+      on 47-52 (labels known on day 59). Days 50-52 alone held too few frauds to calibrate.
+    - The simulated period is Nov 2025 - Jan 2026, so Ramadan does not disturb the stationary test.
+    - Two rounds of realism fixes happened before `simulator v1` was frozen, both after seeing model
+      results. Round 1: a PR-AUC of 0.99 exposed artefacts (exact GeoIP, no harmless new devices,
+      overused mule accounts). Round 2: 0.95 exposed honest users who were too quiet, so a mule stood
+      out by its own volume alone. Both rounds made the problem harder.
+13. **Realism criteria for freezing `simulator v1`.** Written before the round 2 changes and before any
+    model saw the new data. They count honest look-alikes on days 15-74 and never use a model score.
+    The limits are judgement calls, not measured statistics. If one fails, the simulator changes, not
+    the limit. Once all pass, v1 is frozen whatever the models then score. `make realism` checks them.
+
+    | Criterion | Limit |
+    | :--- | ---: |
+    | Days on which an account sends 20,000+ EGP in 2+ payments, one to a new payee: honest per mule | ≥ 10 |
+    | Payments passing on 70%+ of 500+ EGP received in the last 30 min: honest per mule hop | ≥ 5 |
+    | Days on which an account receives 5,000+ EGP from 3+ senders: honest per mule | ≥ 10 |
+    | Payments of 1,000+ EGP from accounts younger than 90 days: honest per mule hop | ≥ 5 |
+    | Online purchase bursts on a device new to the payer: honest per card-testing payment | ≥ 2 |
+    | AUC of account age, and of KYC tier, for telling mules from other active senders | ≤ 0.70 |
+    | AUC of the strongest single feature, for every fraud type | ≤ 0.95 |
+    | Payments from or to accounts that are not open yet (a bug in earlier drafts) | 0 |
+    | Payments (millions); fraud share; median balance growth from month 1 to 3 | 1.5-2.5; 0.3-1%; ≤ 1.5x |
+
+    One later correction: a test found 279 frauds whose victim's account was not open yet. That was
+    fixed after a first model run, because the data was wrong, and everything was regenerated.
+
+    The criteria hold for the released data (seed 42). On four other seeds everything passed except
+    account age, which was slightly over its 0.70 limit on two of them (0.72 and 0.71).
+
+    No signal is added for the graph's benefit. If the graph does not help, that is the result.
+14. **Main alert budget: 100 a day.** At 250, about twice the daily number of frauds, almost any decent
+    model reaches the ceiling. The 250 column stays in the budget curve.
+15. **Compare models over several seeds.** Between seeds 42, 1, 2, 3 and 4 the LightGBM baseline's recall
+    at 100 alerts moved by about 5 points (standard deviation) before the drift and 4 after it. A single
+    seed cannot show a small gain, so Phase 2 reports the paired difference between models over five.
 
 ---
 
@@ -56,7 +95,7 @@ Every component is free, open-source, runs comfortably inside a single 16 GB RAM
 | **Stream Client** | `aiokafka` + `msgspec` | High-throughput async consumer/producer paired with C-extension zero-copy struct serialization (5–10x faster than Pydantic JSON). |
 | **Online Feature & Graph Cache** | **Redis 7 (Alpine)** + Lua scripts | Atomic sub-2 ms sliding-window velocity updates (Sorted Sets / Hashes / Sets) and low-latency GraphSAGE embedding lookups. |
 | **Operational & HITL Store** | **PostgreSQL 16 (Alpine)** + `psycopg` (v3 async) | ACID storage for entities, decision logs, the analyst review queue, and point-in-time `fraud_labels` feedback. |
-| **Offline Analytical Engine** | **DuckDB** + Apache Parquet | Serverless vectorized SQL/columnar storage to slice millions of simulated events on a laptop without Spark. |
+| **Offline Analytical Engine** | **Polars** + Apache Parquet | In-process columnar engine to slice millions of simulated events on a laptop without Spark. |
 | **Tabular Model & Calibration** | **LightGBM** + `scikit-learn` (`IsotonicRegression`) | Best-in-class tabular GBDT accuracy/speed, paired with isotonic probability calibration required for expected-cost math. |
 | **Graph & GNN Layer** | **NetworkX / SciPy CSR** + **PyTorch Geometric (`GraphSAGE`)** (CUDA for training when available, CPU for nearline inference) | Lightweight structural centrality (PageRank, Leiden via `igraph`/`leidenalg`) plus inductive heterogeneous GNN embeddings; GPU speeds up training but is never required (§0.11). |
 | **Hot-Path Model Inference** | **ONNX Runtime** (CPU, `intra_op_num_threads=1`) | Removes Python/LightGBM Gil/wrapper overhead, scoring single-row feature vectors in <1 ms p99 under concurrent load. |
@@ -81,7 +120,7 @@ Every component is free, open-source, runs comfortably inside a single 16 GB RAM
 │   ├── features.yaml                   # Window durations (1m, 5m, 1h, 24h, 30d), decay half-lives
 │   ├── model_lgbm.yaml                 # LightGBM & Optuna search space
 │   ├── model_gnn.yaml                  # GraphSAGE dimensions, hops, micro-batch refresh cadence
-│   └── decision_policy.yaml            # Cost matrix ($ values) and daily analyst alert budget (K=250)
+│   └── decision_policy.yaml            # Cost matrix ($ values) and daily analyst alert budget (K=100)
 ├── deploy/
 │   ├── docker/
 │   │   ├── Dockerfile.api              # Minimal FastAPI + ONNX Runtime image
@@ -190,7 +229,7 @@ Every component is free, open-source, runs comfortably inside a single 16 GB RAM
   * Thin end-to-end slice works: simulator → `FeatureProcessor` → LightGBM → FastAPI `POST /v1/score` (no streaming yet).
   * `simulator v1` is tagged in git and frozen before Phase 2 starts.
   * `pytest tests/test_no_leakage.py` passes 100%: mutating future transactions or flipping `is_fraud_truth` on transactions whose `reported_at > event_ts` changes historical features by `0.0`.
-  * Evaluation report compares Rules vs. Tabular LightGBM on Stationary Test (Days 60–74) with PR-AUC, Recall @ 250 alerts/day and a per-scenario breakdown, with bootstrap confidence intervals. The numbers are whatever the run produces; the per-scenario table shows where tabular features fall short.
+  * Evaluation report compares Rules vs. Tabular LightGBM on Stationary Test (Days 60–74) with PR-AUC, Recall @ 100 alerts/day and a per-scenario breakdown, with bootstrap confidence intervals. The numbers are whatever the run produces; the per-scenario table shows where tabular features fall short.
 * **Main Risks & Mitigations**:
   * *Risk*: Synthetic fraud patterns are too clean/separable, yielding unrealistic `0.99 PR-AUC` where LightGBM leaves nothing for the GNN to improve. *Mitigation*: Inject realistic noise—APP scam victims transact from their trusted home device/IP, and mule intermediate hops use normal-sized P2P amounts (`$150–$600`) indistinguishable from rent/bill splits without multi-hop flow topology.
 
@@ -204,7 +243,7 @@ Every component is free, open-source, runs comfortably inside a single 16 GB RAM
   4. Train **Model 2 (Tabular + Explicit Graph LightGBM)** and **Model 3 (Full Hybrid: Tabular + Explicit Graph + Payer/Payee GraphSAGE Embeddings + Payer-Payee Embedding Cosine Similarity)**; compile Model 3 to ONNX.
 * **Deliverable**: Trained PyG `GraphSAGE` checkpoint, ONNX-exported Hybrid LightGBM model, and ablation benchmark across Models 0, 1, 2, and 3.
 * **Acceptance Criteria**:
-  * Ablation table (Models 0–3) reports the per-scenario recall difference of Model 3 vs. Model 1 at 250 alerts/day with confidence intervals, on the frozen `simulator v1` data. If the graph layer does not help, that is reported honestly, with an analysis of why.
+  * Ablation table (Models 0–3) reports the per-scenario recall difference of Model 3 vs. Model 1 at 100 alerts/day with confidence intervals, on the frozen `simulator v1` data. If the graph layer does not help, that is reported honestly, with an analysis of why.
   * Cold-start inference on unseen accounts executes cleanly without `NaN`s, and ONNX predictions match native LightGBM `predict_proba` within `1e-5` max absolute error.
 * **Main Risks & Mitigations**:
   * *Risk*: Graph temporal leakage—computing PageRank or GNN message passing over a static full-period graph leaks future edges and unreported fraud labels. *Mitigation*: Strictly rolling causal graph snapshots during offline feature materialization (`edge.ts < snapshot_ts` and `fraud_seed.reported_at < snapshot_ts`) verified by temporal perturbation unit tests.
@@ -240,7 +279,7 @@ Every component is free, open-source, runs comfortably inside a single 16 GB RAM
 
 ### Phase 4: Cost-Optimal Decisioning, Analyst Dashboard & HITL Feedback Loop
 * **Concrete Tasks**:
-  1. Implement the **Cost-Sensitive Decision Engine** (`src/decisioning/cost_engine.py`) selecting among `APPROVE`, `REVIEW`, and `BLOCK` using calibrated probability $\hat{p}$, transaction amount $A$, and a dynamically updated Lagrangian shadow price $\lambda_{\text{queue}}$ enforcing the **250 alerts/day** analyst budget.
+  1. Implement the **Cost-Sensitive Decision Engine** (`src/decisioning/cost_engine.py`) selecting among `APPROVE`, `REVIEW`, and `BLOCK` using calibrated probability $\hat{p}$, transaction amount $A$, and a dynamically updated Lagrangian shadow price $\lambda_{\text{queue}}$ enforcing the **100 alerts/day** analyst budget.
   2. Build TreeSHAP-to-English reason code translation (`reason_codes.py`) mapping top feature contributions into analyst-friendly explanations with observed values.
   3. Build the **Streamlit Analyst Dashboard** (`src/dashboard/app.py`):
      * **Queue Tab**: Pending `REVIEW` cases sorted by Expected Fraud Loss ($\hat{p} \cdot A$) with SLA timers and scenario risk badges.
@@ -249,7 +288,7 @@ Every component is free, open-source, runs comfortably inside a single 16 GB RAM
   4. Wire `POST /v1/feedback`: inserts confirmed label into Postgres `fraud_labels` (`reported_at = NOW()`, `label_source = 'ANALYST_REVIEW'`) and emits `events.labels` to Redpanda so `graph_worker` immediately seeds Personalized PageRank / shortest-path-to-fraud and Redis blocklists the confirmed mule/device within `< 2 seconds`.
 * **Deliverable**: Cost-optimal policy engine, interactive Streamlit investigation UI, and closed-loop real-time label propagation.
 * **Acceptance Criteria**:
-  * Cost-optimal amount-aware policy increases **Net Money Saved ($)** by `>= 12%` over a static probability threshold at the exact same 250 alerts/day budget.
+  * Cost-optimal amount-aware policy increases **Net Money Saved ($)** by `>= 12%` over a static probability threshold at the exact same 100 alerts/day budget.
   * Clicking `[Confirm Fraud]` on Hop 2 of an active mule chain in Streamlit updates the downstream beneficiary's `shortest_path_to_fraud` in Redis within `< 2 seconds`, causing Hop 3 (`WALLET_CASH_OUT`) to auto-transition from `APPROVE`/`REVIEW` to `BLOCK` in an automated integration test (`test_api_integration.py`).
 * **Main Risks & Mitigations**:
   * *Risk*: PyVis freezes the browser if an ego-graph touches a super-node merchant (e.g., 5,000 edges to a telecom utility). *Mitigation*: Exclude high-degree verified `Merchant` nodes (`degree > 100`) as expansion pivots during 2-hop traversal—render them as leaf nodes without expanding their other customers.
@@ -279,7 +318,7 @@ Serialized via `msgspec.Struct` (JSON UTF-8 wire format for easy inspection).
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `transaction_id` | `UUID` | Unique idempotency & event identifier. |
+| `transaction_id` | `BIGINT` | Unique idempotency & event identifier. |
 | `event_ts` | `TIMESTAMPTZ` (ISO-8601 ms) | Exact transaction initiation timestamp (event time, never wall-clock processing time). |
 | `channel` | `ENUM` | `P2P_INSTANT`, `WALLET_CASH_IN`, `WALLET_CASH_OUT`, `CARD_ECOM`, `CARD_POS`. |
 | `payer_account_id` | `VARCHAR(36)` | Originating wallet/bank account ID. |
@@ -470,28 +509,28 @@ Day 01 ─────── Day 14 │ Day 15 ───────────
 3. **Evaluation Against True Ground Truth**: While *models and features* only ever see delayed `reported_at` labels, *offline benchmark scoring* (`evaluate.py`) on Test Regimes 1 and 2 evaluates predictions against complete `ground_truth_eval.parquet` so catching unreported mule hops is accurately rewarded (not penalized as a false positive!).
 
 ### 6.2 Four-Tier Ablation Ladder
-Every model is evaluated under the identical cost matrix and **250 alerts/day** review budget:
+Every model is evaluated under the identical cost matrix and **100 alerts/day** review budget:
 * **Model 0 — Deterministic Rules Engine**: Industry-standard threshold rules (e.g., `BLOCK` if `failed_auth_15m >= 3 AND new_device AND amount > $500`; `REVIEW` if `txn_count_5m >= 5` or `first_time_payee AND amount > $1,000`).
 * **Model 1 — Tabular LightGBM**: Trained on Groups A–D (40 online tabular features) + Isotonic calibration.
 * **Model 2 — Tabular + Explicit Graph LightGBM**: Adds Group E (PageRank, BFS fraud distance, Leiden community fraud rate).
 * **Model 3 — Full Hybrid (Tabular + Explicit Graph + GraphSAGE LightGBM)**: Adds Group F (inductive `GraphSAGE` embeddings, mule probability, and payer-payee cosine similarity).
 
-### 6.3 Expected-Cost Math & Analyst Alert Budget ($K = 250\text{/day}$)
+### 6.3 Expected-Cost Math & Analyst Alert Budget ($K = 100\text{/day}$)
 Using calibrated probability $p = \hat{P}(\text{fraud} \mid x)$ and transaction amount $A$. *The `$` constants below are illustrative placeholders; the real values are set in EGP in `configs/decision_policy.yaml` and documented as assumptions (see §0.9).*
 * $C(\text{APPROVE} \mid p, A) = p \cdot (A + \$15.00)$ *(100% principal loss + `$15` dispute/chargeback fee)*
 * $C(\text{REVIEW} \mid p, A, \lambda) = (\$4.50 + \lambda_{\text{queue}}) + (1 - p)(\$1.50 + 0.005A) + p(1 - 0.92)(A + \$15.00)$ *(`$4.50` analyst unit cost + shadow price $\lambda_{\text{queue}}$ + delay friction on good users + 8% analyst miss rate)*
 * $C(\text{BLOCK} \mid p, A) = (1 - p)(\$12.00 + 0.03A)$ *(`$12` support/churn penalty + 3% lost lifetime/interchange value on false declines)*
 
-The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a \mid p, A, \lambda_{\text{queue}})$, where the Lagrangian dual shadow price $\lambda_{\text{queue}} \ge 0$ is solved via bisection on the validation/rolling 24h stream so $\mathbb{E}[\#\text{REVIEW}/\text{day}] = 250$.
+The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a \mid p, A, \lambda_{\text{queue}})$, where the Lagrangian dual shadow price $\lambda_{\text{queue}} \ge 0$ is solved via bisection on the validation/rolling 24h stream so $\mathbb{E}[\#\text{REVIEW}/\text{day}] = 100$.
 
 ### 6.4 Mandatory Evaluation Metrics (Zero "Accuracy" Reporting)
 1. **PR-AUC** (with 95% stratified day-block bootstrap confidence intervals).
-2. **Transaction Recall @ 250 Alerts/Day** and **Dollar Recall (Value Detection Rate) @ 250 Alerts/Day** ($\sum_{\text{caught}} A_i / \sum_{\text{all fraud}} A_i$).
-3. **Precision @ 250 Alerts/Day** (analyst hit rate in the review queue).
+2. **Transaction Recall @ 100 Alerts/Day** and **Dollar Recall (Value Detection Rate) @ 100 Alerts/Day** ($\sum_{\text{caught}} A_i / \sum_{\text{all fraud}} A_i$).
+3. **Precision @ 100 Alerts/Day** (analyst hit rate in the review queue).
 4. **False Positive Decline Rate (FPDR)** on `BLOCK` decisions (target `< 0.15%` of legitimate transactions).
 5. **Net Money Saved ($ / 30 days)** vs. No-Defense and vs. Rules Baseline (Fraud Dollars Prevented $-$ False-Decline Friction Costs $-$ Review Queue Friction & Analyst Labor Costs).
 6. **Expected Cost Curve**: Total business cost ($/day) plotted across daily analyst alert budgets $K \in [50, 100, 250, 500, 1000]$.
-7. **Scenario Breakdown Matrix**: Recall @ 250 alerts/day disaggregated across `ATO`, `CARD_TESTING`, `MULE_HOP_2_4`, and `APP_SCAM`.
+7. **Scenario Breakdown Matrix**: Recall @ 100 alerts/day disaggregated across `ATO`, `CARD_TESTING`, `MULE_HOP_2_4`, and `APP_SCAM`.
 8. **Adversarial Drift Resilience**: Metrics compared across Stationary (Days 60–74), Post-Drift Static Model (Days 75–82), and Post-Retrain Recovered Model (Days 83–90).
 
 ---
@@ -506,7 +545,7 @@ The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a
 2. **System Architecture Mermaid Diagram**: Showing the dual-speed real-time Redis/ONNX hot path (`<50 ms`) and nearline Redpanda/PyG GraphSAGE loop, plus the HITL feedback arc.
 3. **Headline Ablation & Business Impact Table** (format your real run outputs like this):
 
-| Model / Policy (Evaluated on OOT Stationary Test, $K=250$ reviews/day) | PR-AUC | Txn Recall @ Budget | Dollar Recall @ Budget | Mule-Hop Recall | Precision @ Queue | Net Saved vs. Rules ($/30d) | Serving p99 |
+| Model / Policy (Evaluated on OOT Stationary Test, $K=100$ reviews/day) | PR-AUC | Txn Recall @ Budget | Dollar Recall @ Budget | Mule-Hop Recall | Precision @ Queue | Net Saved vs. Rules ($/30d) | Serving p99 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **M0: Deterministic Rules** | TBD | TBD | TBD | TBD | TBD | Baseline | TBD |
 | **M1: Tabular LightGBM** | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
@@ -523,7 +562,7 @@ The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a
 * *Designed an expected-cost decision engine under a fixed analyst alert budget, an analyst console with SHAP reason codes and fraud-ring graphs, and drift-triggered retraining.*
 
 ### 7.3 High-Value Stretch Goals (Implement After Core Phases Pass)
-1. **Asynchronous LLM Analyst Case Copilot**: Run a local quantized model (`Qwen2.5-3B-Instruct` via Ollama or structured API call) inside `sink_consumer.py` *only* for queued `REVIEW` cases (~250/day, zero hot-path latency impact) to synthesize raw JSON features, TreeSHAP attributions, and 2-hop ego-graph paths into a concise 3-bullet Suspicious Activity Report (SAR) brief in Streamlit.
+1. **Asynchronous LLM Analyst Case Copilot**: Run a local quantized model (`Qwen2.5-3B-Instruct` via Ollama or structured API call) inside `sink_consumer.py` *only* for queued `REVIEW` cases (~100/day, zero hot-path latency impact) to synthesize raw JSON features, TreeSHAP attributions, and 2-hop ego-graph paths into a concise 3-bullet Suspicious Activity Report (SAR) brief in Streamlit.
 2. **Epistemic-Uncertainty Active Learning Budget Split**: Reserve 90% of the daily analyst budget ($225$ cases) for highest Expected Value of Review ($\text{VoR}$), and allocate 10% ($25$ cases) via ensemble tree-variance exploration on high-amount `APPROVE`-borderline transactions to eliminate model blind spots and accelerate adaptation to novel scam tactics.
 3. **Dynamic Step-Up Friction Action (`CHALLENGE_BIO`)**: Expand the 3-action cost matrix to 4 actions by adding an automated biometric/liveness step-up challenge (`$0.40` friction cost, catches 85% of ATOs, 0% of social-engineering APP scams where the victim themselves authenticates), demonstrating nuanced domain distinction between unauthorized ATO and authorized push-payment fraud.
 

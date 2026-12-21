@@ -1,0 +1,66 @@
+# Simulator v1. Amounts are EGP. Every value here is an assumption, not a measured statistic.
+# Freeze rule (PLAN.md §0.2 and §0.13): never change this file because of a model result.
+seed: 42
+# Nov-Jan avoids Ramadan and clock changes, so days 60-74 are a genuinely stationary test window.
+start_date: "2025-11-01"
+utc_offset_hours: 2
+days: 90
+drift_day: 75
+
+population:
+  accounts: 30000
+  second_account_share: 0.17     # accounts that belong to a user who already has one
+  merchants: 2200
+  cash_agents: 300
+  opened_in_window_share: 0.08   # legitimate accounts opened during the simulation
+  income_median: 9000
+  income_sigma: 0.6
+
+legit:
+  mean_txns_per_day: 0.68
+  rate_sigma: 0.8
+  device_upgrade_per_month: 0.03 # new phone, or a reinstall that changes the device id
+  shared_device_share: 0.03      # family members using one phone
+  trip_share: 0.35               # accounts that travel once to another city
+  stranger_p2p_share: 0.12
+  big_stranger_share: 0.04       # used phone, car deposit: large first-time transfers
+  large_transfers_per_month: 0.4 # family support, moving own savings, big cash withdrawals
+  forward_share: 0.15            # receivers of a large transfer who pass it on within hours
+  other_browser_share: 0.25      # online purchases from a laptop or second browser
+  fresh_browser_share: 0.10      # online purchases with a device id never seen before
+  repeat_purchase_share: 0.06    # online purchases followed by more within minutes
+  kiosk_share: 0.05              # cash operations done on the agent's own phone
+  seller_share: 0.05             # small traders: paid by strangers, pay suppliers, cash out
+  new_seller_share: 0.25         # traders whose wallet is younger than about two months
+  seller_turnover: 3.0           # money through a trader's wallet relative to an income
+  orders_per_day: 1.0            # average customer orders per trader
+  order_median: 600.0
+  fulfil_share: 0.5              # orders where the trader pays a supplier or courier at once
+  restocks_per_month: 5.0        # days with several large supplier payments
+  gamer_share: 0.02              # bursts of small digital purchases
+  cafe_share: 0.35               # gaming sessions on a shared internet-cafe computer
+  savings_groups: 250            # gam'eya: members pay an organiser, who forwards the pot
+  rent_share: 0.35
+
+fraud:
+  ato_per_day: 6.0
+  app_scam_per_day: 10.0
+  card_testing_per_day: 1.2
+  rings: 45
+  ring_days_min: 15
+  ring_days_max: 35
+  collectors_min: 10             # accounts that receive money straight from victims
+  collectors_max: 16
+  collector_max_uses: 4          # rings abandon a collector after 1 to this many thefts
+  movers_min: 4                  # accounts per later layer
+  movers_max: 7
+  opened_mule_share: 0.5         # opened for fraud and left to age; the rest are recruited
+  opened_mule_age_days: 150      # oldest such account when its ring starts
+
+labels:
+  # probability that a fraud is ever reported, and the delay until it is
+  ato: {report_prob: 0.92, median_days: 1.2, sigma: 1.0}
+  app_scam: {report_prob: 0.75, median_days: 3.0, sigma: 0.8}
+  card_testing: {report_prob: 0.85, median_days: 6.0, sigma: 0.8}
+  # mule hops are only found by investigating a reported theft; delay is added to that report
+  mule_hop: {report_prob: 0.6, median_days: 2.0, sigma: 0.7}
