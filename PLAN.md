@@ -79,6 +79,45 @@
 15. **Compare models over several seeds.** Between seeds 42, 1, 2, 3 and 4 the LightGBM baseline's recall
     at 100 alerts moved by about 5 points (standard deviation) before the drift and 4 after it. A single
     seed cannot show a small gain, so Phase 2 reports the paired difference between models over five.
+16. **Phase 2 protocol, written before any graph model was trained.**
+    - *Development* uses seeds 101 and 102 only, and only days 53-59: after every training and
+      calibration window, before the test. Design choices never use the drift period.
+    - *The comparison* runs once on seeds 42, 1, 2, 3 and 4. Any rerun after seeing it is disclosed.
+    - *Primary measure:* recall at 100 alerts a day, Model 3 minus Model 1, for days 60-74 and days
+      75-90 separately, as a paired mean over seeds with a 95% t-interval. Secondary: PR-AUC and recall
+      by fraud type.
+    - *Same recipe:* every LightGBM model has the same hyperparameters, windows and label cut-offs.
+    - *Extra control, Model 1b:* tabular features plus plain counts of earlier fraud reports on the
+      payer, payee, device and subnet. It shows how much of a gain needs a graph at all and how much a
+      simple list of reported accounts would give.
+    - *Stacking without leakage:* GraphSAGE scores on LightGBM's training days come from networks that
+      did not train on those days (cross-fitting over four one-week blocks).
+17. **Phase 2 choices, fixed on seeds 101 and 102 before the comparison was run.** Where this item
+    disagrees with later sections, this item wins.
+    - *GraphSAGE in plain PyTorch, not PyG.* Each payment samples a fixed number of recent links around
+      its payer, payee and device, two steps out. Fixed shapes keep runs repeatable and make CPU and GPU
+      agree, and there is one dependency less.
+    - *Scores instead of embeddings.* LightGBM gets three GraphSAGE logits (payment, payer, payee), not
+      16-number embeddings: the cross-fitting networks each learn their own axes, so embeddings from
+      different networks cannot be mixed in one column.
+    - *Refresh rates.* Link counts and GraphSAGE see the graph as of the last full minute. PageRank and
+      distance to a reported account are refreshed hourly, not every minute.
+    - *No Leiden communities.* Not tried. PageRank, distance and the share of reported neighbours already
+      carry how close an account is to reported fraud.
+    - *Size of the network.* Tried on days 53-59: one step instead of two (hybrid PR-AUC 0.949 against
+      0.961) and 24 epochs instead of 12 (0.962 against 0.961). Kept two steps and 12 epochs.
+    - *What to expect.* With two development seeds no difference at 100 alerts was clear: Model 3 minus
+      Model 1 was +3.2 points, and Model 1 was already within 6 points of a perfect ranking.
+18. **Phase 2 result** (`reports/phase2_graph.md`; the models were trained once, as item 16
+    requires; scoring was repeated only to add the savings interval, with identical numbers).
+    - *Primary measure:* Model 3 minus Model 1 is +2.9 points of recall [1.0, 4.8] for days 60-74 and
+      +12.6 [10.2, 15.0] for days 75-90. Plain report counts (Model 1b) explain none of it.
+    - *GraphSAGE itself* adds nothing clear before the drift (+0.3 [-0.8, 1.3]) and +5.7 [2.6, 8.9] after.
+    - *Against it:* after the drift Model 3 saves 22,638 EGP a day less than Model 2 [12,313, 32,963],
+      because it spends alerts on mule transfers instead of scam payments. This comparison was added
+      after the results were seen, so it is a lead to test and not a confirmed finding.
+    - *Consequence:* Phase 4 must rank alerts by expected loss and compare Models 2 and 3 on that, on
+      development seeds first. Until then neither is declared the model to serve.
 
 ---
 

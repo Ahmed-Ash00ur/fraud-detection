@@ -21,10 +21,12 @@ from fraud_detection.common.schemas import SCENARIOS
 from fraud_detection.decisioning.cost_engine import DecisionPolicy
 from fraud_detection.features.processor import FEATURES
 from fraud_detection.models.dataset import DAY_MS, day_filter, load_start_ms
+from fraud_detection.models.feature_sets import load_features
 from fraud_detection.models.rules_baseline import rule_scores
 from fraud_detection.models.train_lgbm import Model
 
 WINDOWS = {"stationary": (60, 74), "drift": (75, 90)}
+VALIDATION = (53, 59)  # for design choices on development seeds; no model is fitted on it
 BUDGETS = (50, 100, 250, 500, 1000)
 BOOTSTRAPS = 1000
 Floats = NDArray[np.float64]
@@ -180,6 +182,21 @@ def load_test_set(frame: pl.DataFrame, start_ms: int, first_day: int) -> TestSet
     )
 
 
+def load_truth_frame(
+    raw: Path, processed: Path, feature_set: str, first_day: int, last_day: int
+) -> pl.DataFrame:
+    """Features joined with the ground truth for a range of days."""
+    return (
+        load_features(processed, feature_set)
+        .filter(day_filter(load_start_ms(raw), first_day, last_day))
+        .join(
+            pl.read_parquet(raw / "ground_truth_eval.parquet"),
+            on="transaction_id",
+            maintain_order="left",
+        )
+    )
+
+
 def _cell(metric: dict[str, Any], style: str) -> str:
     def show(v: float) -> str:
         return f"{v:.1%}" if style == "pct" else f"{v:.3f}" if style == "num" else f"{v:,.0f}"
@@ -289,11 +306,7 @@ def main() -> None:
     seed = json.loads((args.raw / "manifest.json").read_text())["seed"]
     first = min(w[0] for w in WINDOWS.values())
     last = max(w[1] for w in WINDOWS.values())
-    frame = (
-        pl.read_parquet(args.processed / "features.parquet")
-        .filter(day_filter(start_ms, first, last))
-        .join(pl.read_parquet(args.raw / "ground_truth_eval.parquet"), on="transaction_id")
-    )
+    frame = load_truth_frame(args.raw, args.processed, "tabular", first, last)
     results: dict[str, Any] = {}
     context: dict[str, Any] = {"seed": seed, "budget": policy.daily_alert_budget, "windows": {}}
     for name, (lo, hi) in WINDOWS.items():

@@ -1,6 +1,6 @@
-"""Model 1: LightGBM on the tabular features, calibrated on a later, matured window.
+"""LightGBM on one of the feature sets, calibrated on a later, matured window.
 
-`python -m fraud_detection.models.train_lgbm`
+`python -m fraud_detection.models.train_lgbm --features tabular`
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from sklearn.isotonic import IsotonicRegression
 from fraud_detection.common.config import load_yaml
 from fraud_detection.features.processor import FEATURES
 from fraud_detection.models.dataset import MATURITY_DAYS, Slice, Window, build_slice, load_start_ms
+from fraud_detection.models.feature_sets import FEATURE_SETS, load_features
 
 CATEGORICAL = ["channel_id", "auth_method_id"]
 
@@ -72,15 +73,22 @@ class Model:
         (directory / "calibrator.json").write_bytes(msgspec.json.encode(self.calibrator))
 
     @classmethod
-    def load(cls, directory: Path) -> Model:
+    def load(cls, directory: Path, columns: tuple[str, ...] = FEATURES) -> Model:
         booster = lgb.Booster(model_file=directory / "model.txt")
-        if tuple(booster.feature_name()) != FEATURES:
+        if tuple(booster.feature_name()) != columns:
             raise ValueError("the saved model was trained on a different feature list")
         raw = (directory / "calibrator.json").read_bytes()
         return cls(booster, msgspec.json.decode(raw, type=Calibrator))
 
 
-def train(cfg: ModelConfig, train_set: Slice, stop_set: Slice, calibration_set: Slice) -> Model:
+def train(
+    cfg: ModelConfig,
+    train_set: Slice,
+    stop_set: Slice,
+    calibration_set: Slice,
+    *,
+    columns: tuple[str, ...] = FEATURES,
+) -> Model:
     params = {
         **cfg.lightgbm,
         "objective": "binary",
@@ -92,7 +100,7 @@ def train(cfg: ModelConfig, train_set: Slice, stop_set: Slice, calibration_set: 
         "verbosity": -1,
     }
     data = lgb.Dataset(
-        train_set.x, train_set.y, feature_name=list(FEATURES), categorical_feature=CATEGORICAL
+        train_set.x, train_set.y, feature_name=list(columns), categorical_feature=CATEGORICAL
     )
     booster = lgb.train(
         params,
@@ -110,32 +118,35 @@ def main() -> None:
     parser.add_argument("--config", default="configs/model.yaml")
     parser.add_argument("--raw", type=Path, default=Path("data/raw"))
     parser.add_argument("--processed", type=Path, default=Path("data/processed"))
-    parser.add_argument("--registry", type=Path, default=Path("data/registry/tabular"))
+    parser.add_argument("--registry", type=Path, default=Path("data/registry"))
+    parser.add_argument("--features", choices=list(FEATURE_SETS), default="tabular")
     args = parser.parse_args()
 
     started = time.perf_counter()
     cfg = load_yaml(args.config, ModelConfig)
-    features = pl.read_parquet(args.processed / "features.parquet")
+    columns = FEATURE_SETS[args.features]
+    directory = args.registry / args.features
+    features = load_features(args.processed, args.features)
     labels = pl.read_parquet(args.raw / "fraud_labels.parquet")
     start_ms = load_start_ms(args.raw)
     slices = [
-        build_slice(features, labels, start_ms, w)
+        build_slice(features, labels, start_ms, w, columns)
         for w in (cfg.train, cfg.early_stop, cfg.calibrate)
     ]
-    model = train(cfg, *slices)
-    model.save(args.registry)
+    model = train(cfg, *slices, columns=columns)
+    model.save(directory)
     gain = model.booster.feature_importance("gain")
     order = np.argsort(gain)[::-1]
     metadata = {
         "trees": model.booster.best_iteration,
         "rows": [len(s.y) for s in slices],
         "known_frauds": [int(s.y.sum()) for s in slices],
-        "gain_share": {FEATURES[i]: round(float(gain[i] / gain.sum()), 4) for i in order},
+        "gain_share": {columns[i]: round(float(gain[i] / gain.sum()), 4) for i in order},
     }
-    (args.registry / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
-    top = {FEATURES[i]: metadata["gain_share"][FEATURES[i]] for i in order[:10]}  # type: ignore[index]
+    (directory / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    top = {columns[i]: metadata["gain_share"][columns[i]] for i in order[:10]}  # type: ignore[index]
     print(json.dumps({**metadata, "gain_share": top}, indent=2))
-    print(f"trained in {time.perf_counter() - started:.1f}s -> {args.registry}")
+    print(f"trained in {time.perf_counter() - started:.1f}s -> {directory}")
 
 
 if __name__ == "__main__":

@@ -51,7 +51,11 @@ def known_fraud_ids(labels: pl.DataFrame, as_of_ms: int) -> pl.Series:
 
 
 def build_slice(
-    features: pl.DataFrame, labels: pl.DataFrame, start_ms: int, window: Window
+    features: pl.DataFrame,
+    labels: pl.DataFrame,
+    start_ms: int,
+    window: Window,
+    columns: tuple[str, ...] = FEATURES,
 ) -> Slice:
     """Everything not reported by the cut-off is a negative, as it would be in production."""
     if window.labels_as_of_day < window.last_day:
@@ -60,7 +64,7 @@ def build_slice(
     known = known_fraud_ids(labels, day_start_ms(start_ms, window.labels_as_of_day + 1))
     ids = part["transaction_id"]
     return Slice(
-        x=part.select(FEATURES).to_numpy(),
+        x=part.select(columns).to_numpy(),
         y=ids.is_in(known.implode()).to_numpy().astype(np.int8),
         ids=ids.to_numpy(),
     )

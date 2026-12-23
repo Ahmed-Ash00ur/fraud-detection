@@ -9,9 +9,12 @@ dependencies = [
     "lightgbm>=4.7.0",
     "msgspec>=0.23.0",
     "numpy>=2.5.5",
+    "onnxmltools>=1.17.0",
+    "onnxruntime>=1.32.0",
     "polars>=2.2.0",
     "pyyaml>=6.0.5",
     "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
     "uvicorn>=0.58.0",
 ]
 
@@ -70,7 +73,7 @@ module = ["torch", "torch.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-module = ["lightgbm.*", "sklearn.*"]
+module = ["lightgbm.*", "onnxmltools.*", "onnxruntime.*", "scipy.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -1,0 +1,10 @@
+# GraphSAGE (PLAN.md §0.16). Chosen on development seeds 101 and 102 only.
+seed: 42
+train: {first_day: 15, last_day: 42, labels_as_of_day: 49}   # same window and cut-off as LightGBM
+folds: 4                   # one-week blocks for out-of-fold scores
+epochs: 12
+negatives_per_fraud: 20    # drawn afresh every epoch
+batch_size: 1024
+learning_rate: 0.004
+weight_decay: 0.0001
+side_loss_weight: 0.3      # payer-only and payee-only scores

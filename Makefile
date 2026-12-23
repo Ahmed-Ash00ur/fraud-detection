@@ -2,8 +2,9 @@
 EXTRA ?= gpu
 RUN = uv run --extra $(EXTRA)
 
-.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve
+.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare
 SEED ?= 42
+SEEDS ?= 42 1 2 3 4
 
 setup:
 	uv sync --extra $(EXTRA)
@@ -41,6 +42,22 @@ evaluate:
 	$(RUN) python -m fraud_detection.models.evaluate
 
 pipeline: simulate features realism train evaluate
+
+graph:
+	$(RUN) python -m fraud_detection.graph.structural
+
+gnn:
+	$(RUN) python -m fraud_detection.graph.train_sage
+
+hybrid: graph gnn
+	$(RUN) python -m fraud_detection.models.train_lgbm --features hybrid
+	$(RUN) python -m fraud_detection.models.export_onnx --features hybrid
+
+seeds:
+	PY="$(RUN) python" bash scripts/run_seeds.sh $(SEEDS)
+
+compare: seeds
+	$(RUN) python -m fraud_detection.models.compare --seeds $(SEEDS) --out reports
 
 serve:
 	$(RUN) uvicorn --factory fraud_detection.serving.app:create_default_app --port 8000
