@@ -174,6 +174,41 @@
       the mule-chain features directly. No design was changed after seeing these numbers.
     - *Consequence:* the tabular model stays the default for serving. A graph model must earn its place in
       Phase 4, and no text about this project may state the simulator gain without this result beside it.
+22. **Phase 3 design, tabular model only.** Written before building it. Where it disagrees with later
+    sections, this item wins. The live graph worker waits until a graph model earns its place (item 21).
+    - *State:* one Lua script in Redis reads everything known before the payment and then records it, in
+      one atomic step. Windows, sums in piastres and distinct counts are exact.
+    - *Retries:* the script remembers the state each transaction saw. The same request again gets the same
+      answer and is not counted twice; the same id with other content is refused (409).
+    - *A lost Redis must not look like quiet customers.* An empty Redis has no "ready" mark, and the
+      API then answers 503 instead of scoring everybody as brand new.
+    - *Late payments* (up to 10 minutes) see the window that belongs to their own time.
+    - *Two entrances, one service:* `POST /v1/score` for a caller that waits, and a worker that reads
+      `events.payments`. Both use the same scoring code and publish to `events.decisions`. A sink writes
+      decisions to PostgreSQL. Messages can arrive twice; ids make the result the same.
+    - *Explanations* (TreeSHAP) are computed by the sink for REVIEW and BLOCK only, off the hot path.
+    - *Moved to Phase 4:* `events.labels`, together with analyst feedback, which is its first user.
+      `events.auth` is dropped: the payment already carries the failed-login count.
+    - *Parity test:* 1,000 consecutive payments give the same features from Redis and from the in-memory
+      backend (absolute difference at most 1e-6), in CI too, against a real Redis.
+    - *Latency:* 500 requests a second for 60 seconds, three runs, after a separate warm-up. Payments are
+      consecutive ones from development seed 101, with 30 days of state behind them. Requests leave on a
+      fixed schedule and latency counts from the scheduled time, so a stalled server cannot hide its
+      queue. (Locust waits for answers and would.) Targets: p50 < 10 ms, p95 < 25 ms, p99 < 50 ms, no
+      errors. The worst of the three runs is the one that counts. Generator and server share a laptop.
+23. **Phase 3 result** (`reports/phase3_latency.md`). All acceptance criteria of item 22 are met.
+    - *Parity:* no difference in 5,000 payments x 42 features on seed 101, bit for bit.
+    - *Latency:* worst run p50 1.1, p95 2.4, p99 4.0 ms; no errors in 90,000 requests. One request in some short
+      trial runs had failed before: the server closed idle connections after 5 seconds, just as one was
+      reused. The server now keeps them for 75 seconds, and the generator drops closed ones.
+    - *Changed after testing:* `events.payments` has one partition instead of three. Keyed by payer, a
+      backlog reached the features out of order and 3,141 of 20,000 scores differed from training by more
+      than 1e-5, without any crash. A payment needs the history of payer and payee, so no key is enough.
+      With one partition none differ, also when worker and sink are killed half way.
+    - *Limits:* one active worker, about 1,000 payments a second. A script's cost grows with one
+      account's payments in 24 hours (at most 79 here); a real billing hub would need sums per time bucket.
+      Repeats are recognised for one hour. The API answers even if Redpanda is down; it keeps up to 20,000
+      unpublished decisions per process, counts what it drops, and loses them if it is killed.
 
 ---
 

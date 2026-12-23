@@ -13,8 +13,11 @@ from numpy.typing import NDArray
 
 from fraud_detection.common.config import load_yaml
 from fraud_detection.features.offline_replay import events_from, load_reference, replay
-from fraud_detection.features.processor import FeatureProcessor
+from fraud_detection.features.processor import FEATURES, FeatureProcessor
 from fraud_detection.features.state_backend import InMemoryBackend
+from fraud_detection.models.dataset import Window, build_slice
+from fraud_detection.models.export_onnx import convert
+from fraud_detection.models.train_lgbm import ModelConfig, train
 from fraud_detection.simulator.config import SimulatorConfig
 from fraud_detection.simulator.runner import simulate
 
@@ -55,3 +58,34 @@ def world(tmp_path_factory: pytest.TempPathFactory) -> World:
     tx = tables["transactions"]
     features = replay(events_from(tx), processor, InMemoryBackend(), len(tx))
     return World(cfg, tables, raw, processor, features)
+
+
+@pytest.fixture(scope="session")
+def model_dir(world: World, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    tx = world.tables["transactions"]
+    frame = pl.concat(
+        [
+            tx.select("transaction_id", "event_ts_ms"),
+            pl.DataFrame({n: world.features[:, i] for i, n in enumerate(FEATURES)}),
+        ],
+        how="horizontal",
+    )
+    cfg = ModelConfig(
+        seed=1,
+        train=Window(3, 18, 25),
+        early_stop=Window(19, 23, 30),
+        calibrate=Window(24, 29, 36),
+        lightgbm={"learning_rate": 0.1, "num_leaves": 15, "min_data_in_leaf": 20},
+        num_boost_round=60,
+        early_stopping_rounds=20,
+        num_threads=2,
+    )
+    labels, start = world.tables["fraud_labels"], world.cfg.start_ms
+    fitted = train(
+        cfg,
+        *(build_slice(frame, labels, start, w) for w in (cfg.train, cfg.early_stop, cfg.calibrate)),
+    )
+    directory: Path = tmp_path_factory.mktemp("registry")
+    fitted.save(directory)
+    (directory / "model.onnx").write_bytes(convert(fitted.booster))
+    return directory

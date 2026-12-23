@@ -29,7 +29,7 @@ def convert(booster: lgb.Booster) -> bytes:
 
 
 class OnnxScorer:
-    """Scores with ONNX Runtime on one CPU thread, as the API will."""
+    """Scores with ONNX Runtime on one CPU thread, as the live services do."""
 
     def __init__(self, model: bytes) -> None:
         options = ort.SessionOptions()

@@ -4,8 +4,9 @@ Fraud detection for instant transfers and mobile wallets, built around the probl
 hard in practice: labels that arrive days late, fraudsters who change tactics, and a review team that
 can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1, 2 and 2b are complete: simulator, point-in-time features, baselines, a scoring API,
-graph features, GraphSAGE and checks on two public datasets. Next: streaming.
+**Status:** Phases 1 to 3 are complete: simulator, point-in-time features, baselines, graph features,
+GraphSAGE, checks on two public datasets, and live scoring over HTTP and Redpanda. Next: ranking alerts
+by expected loss and an analyst dashboard.
 
 ## Results so far
 
@@ -75,6 +76,31 @@ On IEEE-CIS both models also know each card's earlier fraud reports.
 Full tables: [phase2b_elliptic.md](reports/phase2b_elliptic.md) and
 [phase2b_ieee.md](reports/phase2b_ieee.md).
 
+### Live scoring
+
+500 payments a second for 60 seconds, three runs, with 30 days of history in Redis:
+
+| | p50 | p95 | p99 | Errors |
+| :--- | ---: | ---: | ---: | ---: |
+| Worst run | 1.1 ms | 2.4 ms | 4.0 ms | 0 of 90,000 in all runs |
+| Target, set beforehand | < 10 ms | < 25 ms | < 50 ms | 0 |
+
+Requests leave on a fixed schedule and the clock starts when each was due, so a stalled server cannot hide
+its queue. Everything ran on one laptop, without a network in between ([details](reports/phase3_latency.md)).
+
+- **The same features live as in training.** Over 5,000 payments after 10 days of history, all 210,000 values
+  from Redis were bit-identical to the training pipeline's. A test in CI checks 1,000 payments.
+- **A crash changes nothing.** With the stream worker and the database writer killed half way through
+  20,000 payments, each payment was stored once, with the score of a run that never crashed.
+- **What that test caught:** with payments split over three partitions by payer, one score in six was
+  wrong whenever a backlog built up, even without a crash. A payment also depends on its *payee's* history,
+  and no key keeps both together. Payments now share one partition. The price is a single active worker,
+  which handles about 1,000 payments a second.
+- **No history, no guess.** If Redis loses its data, the API answers 503. Otherwise every customer would
+  look new.
+- **Not solved here:** the live system serves the tabular model only, and sends about 300 payments a
+  day to review (development world, days 60-74), more than the budget of 100. Keeping to it is Phase 4.
+
 ### How far to trust this
 
 We designed the simulated data, so its numbers compare models with each other and do not predict
@@ -99,10 +125,23 @@ flowchart LR
     LB -->|"only labels known<br/>at the training cut-off"| TR
     TR --> EV["Evaluation"]
     GT -->|"evaluation only"| EV
-    TR --> API["FastAPI /v1/score"]
-    FP -->|"same code"| API
-    API --> D["approve / review / block<br/>by expected cost"]
 ```
+
+The live system:
+
+```mermaid
+flowchart LR
+    CALLER["Caller that waits"] --> API["FastAPI /v1/score"]
+    P[["Redpanda<br/>payments"]] --> W["Stream worker"]
+    API <-->|"one atomic script:<br/>read history, then record"| R[("Redis")]
+    W <--> R
+    API --> D[["Redpanda<br/>decisions"]]
+    W --> D
+    D --> S["Sink<br/>adds SHAP reasons"] --> PG[("PostgreSQL")]
+```
+
+The API and the worker run the same code: features, LightGBM in ONNX Runtime, then approve, review or block
+by expected cost.
 
 - **Simulator:** 30,000 accounts with salaries, rent, contacts, sellers and savings circles
   (gam'eya), plus four frauds: account takeover, authorised push payment scams, card testing and
@@ -117,8 +156,10 @@ flowchart LR
   an account it has never met. It sees the graph as of the last full minute, as a live system would.
 - **Honest stacking:** GraphSAGE scores used to train LightGBM come from networks that did not train on
   those days.
-- **One feature definition:** the offline pipeline and the API share the same code, and a test checks
-  that their scores match exactly. The API serves the tabular model; live graph features come in Phase 3.
+- **One feature definition:** the offline pipeline and the live services share the same code; only the
+  store behind it differs, and tests compare the two.
+- **Retries are safe:** Redis remembers each transaction for an hour. The same request gets the same answer
+  and counts once; a reused id with other content is refused.
 
 ## Quick start (WSL2 / Linux)
 
@@ -126,12 +167,22 @@ flowchart LR
 make setup          # EXTRA=cpu on a machine without an NVIDIA GPU
 make check          # ruff + mypy + pytest
 make gpu-check      # shows whether PyTorch sees the GPU
-make pipeline       # simulate -> features -> realism -> train -> evaluate, about a minute
+make pipeline       # simulate -> features -> realism -> train -> evaluate -> export, about a minute
 make hybrid         # graph features, GraphSAGE, the combined model and its ONNX export
 make compare        # the five-world comparison above, about 20 minutes on a laptop GPU
 make elliptic ieee  # the public datasets, once downloaded (see below)
+```
+
+The live system, after `make pipeline`:
+
+```bash
+make up             # Redpanda, Redis and PostgreSQL in Docker; make down stops them
+make load-state     # 60 days of payments into Redis, about two minutes
 make serve          # scoring API on http://localhost:8000/docs
-make up             # Redpanda, Redis, Postgres (used from Phase 3); make down stops them
+make worker         # in a second terminal: scores payments from the stream
+make sink           # in a third: stores decisions in PostgreSQL
+make replay         # in a fourth: sends payments from day 60 on, 30 a second
+make load-test      # the latency table; first `make seeds SEEDS=101`
 ```
 
 Training all five GraphSAGE networks takes about 2 minutes on an RTX 4050 laptop GPU. One epoch takes

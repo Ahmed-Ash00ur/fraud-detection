@@ -14,4 +14,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --extra cpu --locked
       - run: make lint
+      # Tests of the live path need the real Redis, Redpanda and PostgreSQL.
+      - run: make up
       - run: make test
+        env:
+          REQUIRE_SERVICES: "1"

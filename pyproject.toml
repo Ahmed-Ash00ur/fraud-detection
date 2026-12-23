@@ -5,6 +5,7 @@ description = "Real-time instant-payment fraud detection with graph-based money-
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "aiokafka>=0.15.0",
     "fastapi>=0.168.4",
     "lightgbm>=4.7.0",
     "msgspec>=0.23.0",
@@ -12,10 +13,12 @@ dependencies = [
     "onnxmltools>=1.17.0",
     "onnxruntime>=1.32.0",
     "polars>=2.2.0",
+    "psycopg[binary]>=3.3.11",
     "pyyaml>=6.0.5",
+    "redis[hiredis]>=8.2.1",
     "scikit-learn>=1.10.0",
     "scipy>=1.18.1",
-    "uvicorn>=0.58.0",
+    "uvicorn[standard]>=0.58.0",
 ]
 
 [project.optional-dependencies]
@@ -73,7 +76,7 @@ module = ["torch", "torch.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-module = ["lightgbm.*", "onnxmltools.*", "onnxruntime.*", "scipy.*", "sklearn.*"]
+module = ["aiokafka.*", "lightgbm.*", "onnxmltools.*", "onnxruntime.*", "scipy.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

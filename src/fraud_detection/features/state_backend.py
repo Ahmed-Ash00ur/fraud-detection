@@ -2,7 +2,7 @@
 
 A backend answers one question: what was known strictly before this event? `read` never changes
 state and `update` records the event afterwards. Money is summed in integer piastres, and distinct
-counts are exact, so a second backend (Redis, Phase 3) can reproduce the same numbers.
+counts are exact, so the Redis version (`redis_state.lua`) reproduces the same numbers.
 """
 
 from __future__ import annotations
@@ -59,6 +59,17 @@ class StateBackend(Protocol):
 
 def piastres(amount: float) -> int:
     return round(amount * 100)
+
+
+def set_baseline(
+    state: EntityState, weight: float, total: float, log_sum: float, log_sq: float
+) -> None:
+    """Usual payment size from decayed sums. Unknown until the account has spent something."""
+    if weight > 0:
+        mean_log = log_sum / weight
+        state.payer_mean_amount = total / weight
+        state.payer_mean_log = mean_log
+        state.payer_var_log = max(log_sq / weight - mean_log * mean_log, 0.0)
 
 
 class _Log:
@@ -154,7 +165,7 @@ class _Account:
 
 
 class InMemoryBackend:
-    """Single-process backend for offline replay, tests and the Phase 1 API."""
+    """Single-process backend for offline replay and tests."""
 
     def __init__(self) -> None:
         self._accounts: dict[str, _Account] = {}
@@ -176,12 +187,7 @@ class InMemoryBackend:
                 if state.payer_count_1h:
                     state.payer_count_5m, state.payer_amount_5m = sent.recent(now, 5 * MINUTE)
                     state.payer_count_1m = sent.recent(now, MINUTE)[0]
-            if payer.weight > 0:
-                w = payer.weight
-                mean_log = payer.log_sum / w
-                state.payer_mean_amount = payer.total / w
-                state.payer_mean_log = mean_log
-                state.payer_var_log = max(payer.log_sq / w - mean_log * mean_log, 0.0)
+            set_baseline(state, payer.weight, payer.total, payer.log_sum, payer.log_sq)
             state.payer_last_ts = payer.last_ts
             state.payer_last_lat = payer.last_lat
             state.payer_last_lon = payer.last_lon
