@@ -4,13 +4,15 @@ Fraud detection for instant transfers and mobile wallets, built around the probl
 hard in practice: labels that arrive days late, fraudsters who change tactics, and a review team that
 can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1 and 2 are complete: simulator, point-in-time features, baselines, a scoring API,
-graph features and GraphSAGE. Next: checks on public datasets, then streaming.
+**Status:** Phases 1, 2 and 2b are complete: simulator, point-in-time features, baselines, a scoring API,
+graph features, GraphSAGE and checks on two public datasets. Next: streaming.
 
 ## Results so far
 
-**Does the payment graph help?** Yes at finding fraud, most of all after fraudsters change tactics.
-GraphSAGE on top finds more mule transfers but does not save more money.
+**Does the payment graph help?** In our simulator yes, most of all after fraudsters change tactics. On two
+public datasets [we could not confirm it](#on-data-we-did-not-design).
+
+### In the simulator
 
 Mean over five simulated worlds (simulator v1), trained on days 15-42, **100 alerts per day**.
 Brackets are 95% intervals of the paired difference to the tabular model.
@@ -40,13 +42,47 @@ There are more frauds than alerts on most days, so even a perfect model cannot r
 numbers: [phase2_graph.md](reports/phase2_graph.md) for this comparison and
 [phase1_baseline.md](reports/phase1_baseline.md) for the baseline on seed 42.
 
-**Read these numbers with care.** The data is synthetic and we designed it, so they compare models
-with each other and do not predict performance at a bank. Two earlier drafts of the simulator scored
+### On data we did not design
+
+The same questions on two public datasets, again with the protocol written first (PLAN.md section 0,
+items 19 and 20) and the test periods scored once. PR-AUC, with 95% intervals of the difference:
+
+| Dataset and test period | Without graph | With graph | Difference |
+| :--- | ---: | ---: | ---: |
+| Elliptic (Bitcoin), steps 35-42 | 0.746 | 0.678 | -0.068 [-0.192, +0.010] |
+| Elliptic, steps 43-49, after a large dark market closed | 0.027 | 0.040 | +0.013 [+0.006, +0.026] |
+| IEEE-CIS (card payments), days 136-182 | 0.678 | 0.677 | -0.001 [-0.006, +0.003] |
+
+On IEEE-CIS both models also know each card's earlier fraud reports.
+
+- **The graph gain did not carry over.** On Elliptic it made recall at 100 alerts worse before the
+  market closed (-9.5 points [-20.7, -2.7]). The small gain afterwards is not the graph's either: a network
+  that sees no links does as well, and every model is close to useless there. On IEEE-CIS, links
+  between cards through shared devices and addresses added nothing.
+- **These are not perfect tests of the idea.** Neither dataset has transfers between accounts together with
+  dated fraud reports, which is what our graph uses. IEEE-CIS also comes with the publisher's own counts of
+  linked cards and addresses, which the model without a graph sees too. So the simulator result is
+  unconfirmed, not disproved, and we do not claim it would hold at a bank.
+- **A leak worth 0.17 PR-AUC.** Elliptic's publishers warned in December 2026 that many of its columns contain
+  the future. Using them raises PR-AUC from 0.746 to 0.914. We use only the columns they do not flag and
+  leave out the dataset's own neighbour columns too.
+- **A label rule that looks like skill.** On IEEE-CIS, knowing a card's earlier reports adds 0.205. But the
+  organisers label linked payments after a report as fraud by rule. On cards without a known report
+  the gain is 0.017.
+- **What did carry over:** the tabular recipe. On IEEE-CIS it catches 48% of frauds with 100 alerts a day
+  without using any reports, and its calibrated probabilities average 3.7% against a real rate of 3.4%.
+
+Full tables: [phase2b_elliptic.md](reports/phase2b_elliptic.md) and
+[phase2b_ieee.md](reports/phase2b_ieee.md).
+
+### How far to trust this
+
+We designed the simulated data, so its numbers compare models with each other and do not predict
+performance at a bank. Two earlier drafts of the simulator scored
 0.99 and 0.95 because honest users were too easy to tell from fraudsters. The simulator was then
 fixed against written [realism criteria](PLAN.md) (section 0.13, checked by `make realism`) that never
 look at a model score, and frozen; the one later change corrected a data bug. The mule rings the graph
-finds are also ones we designed, so the size of its gain is the least certain number here. Validation
-on public datasets is planned (Phase 2b).
+finds are also ones we designed, and its gain did not show up on public data.
 
 ## How it works
 
@@ -93,9 +129,19 @@ make gpu-check      # shows whether PyTorch sees the GPU
 make pipeline       # simulate -> features -> realism -> train -> evaluate, about a minute
 make hybrid         # graph features, GraphSAGE, the combined model and its ONNX export
 make compare        # the five-world comparison above, about 20 minutes on a laptop GPU
+make elliptic ieee  # the public datasets, once downloaded (see below)
 make serve          # scoring API on http://localhost:8000/docs
 make up             # Redpanda, Redis, Postgres (used from Phase 3); make down stops them
 ```
 
 Training all five GraphSAGE networks takes about 2 minutes on an RTX 4050 laptop GPU. One epoch takes
 4.2 s there and 30.9 s on the laptop's CPU (10 threads). Everything also runs without a GPU.
+
+**Public datasets.** Neither may be redistributed, so they are not in this repository. Unpack them into
+`data/external/`, which git ignores:
+
+- `elliptic/`: the three CSV files of the
+  [Elliptic Data Set](https://www.kaggle.com/datasets/ellipticco/elliptic-data-set) (CC BY-NC-ND 4.0).
+- `ieee/`: `train_transaction.csv` and `train_identity.csv` from
+  [IEEE-CIS Fraud Detection](https://www.kaggle.com/competitions/ieee-fraud-detection/data)
+  (non-commercial use, after accepting the competition rules).

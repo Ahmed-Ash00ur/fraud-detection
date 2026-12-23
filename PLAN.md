@@ -118,6 +118,62 @@
       after the results were seen, so it is a lead to test and not a confirmed finding.
     - *Consequence:* Phase 4 must rank alerts by expected loss and compare Models 2 and 3 on that, on
       development seeds first. Until then neither is declared the model to serve.
+19. **Phase 2b protocol, written before either dataset was downloaded.** Where it disagrees with later
+    sections, this item wins. The question: do the Phase 2 findings survive on data we did not design? A
+    small, zero or negative gain is reported as it is.
+    - *Elliptic has a published leak.* On 9 December 2026 its authors warned that columns f23-f94 (address
+      history) and f131-f166 (transactions that later spend the outputs) contain information from after
+      the transaction. We use f2-f22 only, and compute neighbour information ourselves from parents,
+      the transactions whose outputs are being spent. f95-f130 (the dataset's own parent aggregates) are
+      left out too: the notice does not say what they are built from. A model on all columns is reported
+      once, marked as leaking, to show how much the leak is worth.
+    - *Elliptic split:* fit on time steps 1-29, stop early and make all choices on 30-34, test once on
+      35-42 and 43-49. A large dark market closed at step 43, which gives a natural change of tactics.
+    - *Elliptic models:* E1 LightGBM on f2-f22; E2 adds ancestor counts and aggregates; E3 adds GraphSAGE
+      over ancestors, with cross-fitted scores as in item 16. No feature uses labels of the same step.
+      Transactions without a label can be neighbours but are not scored.
+    - *IEEE-CIS split:* only the labelled file, by day: fit on days 1-90, stop early on 91-105, calibrate on
+      106-120, choices on 121-135, test once on 136-182, each with a 7-day gap for labels where the
+      next step uses them. The dataset has no report times, so this delay is our assumption.
+    - *IEEE-CIS models:* I1 transaction fields and causal history of the card; I1b adds earlier reported
+      frauds on the same card, device, e-mail domain and address; I2 adds features of the graph linking
+      cards through shared devices and addresses. Vesta's own V columns are left out of these, because
+      their construction is not documented; one model with them is reported for reference.
+    - *Primary measure:* PR-AUC, E3 minus E1 and I2 minus I1, with a 95% interval from resampling whole time
+      steps or days. Secondary: recall at a fixed number of alerts per step or day, and calibration.
+      Each model is averaged over five training seeds. Elliptic has only 15 test steps, so its
+      intervals will be wide.
+    - *Licences:* Elliptic is CC BY-NC-ND 4.0; IEEE-CIS may be used for non-commercial purposes and not
+      redistributed. Neither dataset, nor anything derived row by row from them, enters the repository.
+20. **Phase 2b choices, fixed on the development periods before the test periods were scored.**
+    - *IEEE-CIS labels follow a rule.* The organisers state that payments after a reported one are labelled
+      fraud too when they share its account, e-mail or billing address. A model that knows the report
+      therefore partly reads the rule: on days 121-135, 56% of payments on already reported cards are
+      labelled fraud against 2.4% of the others. Report history gained +0.196 PR-AUC there on all
+      payments and only +0.019 on cards without a known report. So I2 minus I1, the primary measure of
+      item 19, would credit the graph with the rule. It is still reported, but the graph is judged on
+      I2 minus I1b, and every result is repeated for cards without a known report.
+    - *Shared devices added nothing* on those days (-0.000 PR-AUC). Links through address and e-mail together
+      made it slightly worse and were dropped. 73% of the payments have no device data at all.
+    - *A card* is its six card fields, billing region and the day its history starts (payment day minus D1),
+      because the data has no card number.
+    - *Elliptic control:* a network that sees no links was added, to separate the effect of the graph from
+      that of a second model. Two layers and 200 epochs were kept; 1 or 4 layers, 400 epochs and more
+      dropout were not clearly better.
+    - *Training luck is large on Elliptic:* E3 ranged from 0.744 to 0.861 PR-AUC over five training seeds, so
+      intervals resample the training seeds as well as the time periods.
+21. **Phase 2b result: the graph gain of Phase 2 was not confirmed** (`reports/phase2b_elliptic.md`,
+    `reports/phase2b_ieee.md`; test periods scored once).
+    - *Elliptic, primary measure:* E3 minus E1 is -0.068 PR-AUC [-0.192, +0.010] for steps 35-42 and +0.013
+      [+0.006, +0.026] for steps 43-49. The later gain is not due to links: the control without them is as
+      good (E3 minus control -0.004 [-0.012, +0.001]). On development steps E3 had looked better by 0.094.
+    - *IEEE-CIS, primary measure:* I2 minus I1 is +0.203 [+0.185, +0.222], but that is report history and the
+      labelling rule of item 20. The graph's own part, I2 minus I1b, is -0.001 [-0.006, +0.003].
+    - *The published Elliptic leak* is worth +0.168 PR-AUC [+0.101, +0.249] for steps 35-42.
+    - *Limits:* neither dataset combines account-to-account transfers with dated reports, so neither tests
+      the mule-chain features directly. No design was changed after seeing these numbers.
+    - *Consequence:* the tabular model stays the default for serving. A graph model must earn its place in
+      Phase 4, and no text about this project may state the simulator gain without this result beside it.
 
 ---
 
@@ -292,7 +348,7 @@ Every component is free, open-source, runs comfortably inside a single 16 GB RAM
 ### Phase 2b: External Validation on Real Public Data
 * **Concrete Tasks**:
   1. Run the Model 1 pipeline (temporal split, calibration, Recall@Budget, cost curves) on **IEEE-CIS Fraud Detection** (Kaggle) using its `TransactionDT` ordering.
-  2. Run the graph pipeline (structural features + GraphSAGE) on the **Elliptic** Bitcoin dataset with its time-step split.
+  2. Run the graph pipeline (structural features + GraphSAGE) on the **Elliptic** Bitcoin dataset with its time-step split. Use only the columns that do not leak the future (§0.19).
 * **Deliverable**: `reports/external_validation.md` with results next to the synthetic ones.
 * **Acceptance Criteria**: Both runs reproducible from `make external`; results reported as-is.
 * **Main Risk**: Datasets need a Kaggle account / manual download. *Mitigation*: Documented download step; data git-ignored.
@@ -597,7 +653,7 @@ The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a
 
 ### 7.2 CV Bullet Templates (fill `[...]` only with measured results)
 * *Built an end-to-end real-time fraud detection system for instant payments (Redpanda, Redis, FastAPI, ONNX Runtime) serving [N] RPS at [X] ms p99, with tested offline/online feature parity.*
-* *Combined GraphSAGE embeddings and fraud-seeded PageRank with calibrated LightGBM to detect money-mule rings; measured [+X pp] mule-hop recall over a tabular baseline under label-delay-aware temporal splits, and validated the pipeline on IEEE-CIS and Elliptic.*
+* *Combined GraphSAGE embeddings and fraud-seeded PageRank with calibrated LightGBM to detect money-mule rings; measured [+X pp] mule-hop recall over a tabular baseline under label-delay-aware temporal splits, then tested the idea on two public datasets, where the gain was not confirmed, and reported it.*
 * *Designed an expected-cost decision engine under a fixed analyst alert budget, an analyst console with SHAP reason codes and fraud-ring graphs, and drift-triggered retraining.*
 
 ### 7.3 High-Value Stretch Goals (Implement After Core Phases Pass)

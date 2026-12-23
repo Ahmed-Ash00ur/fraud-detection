@@ -1,0 +1,143 @@
+"""Does the graph help on real Bitcoin transactions?
+
+`python -m fraud_detection.external.validate_elliptic` uses the development steps only.
+Add `--test` to score the test steps and write the report.
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import os
+from pathlib import Path
+
+import msgspec
+import numpy as np
+from numpy.typing import NDArray
+
+from fraud_detection.common.config import load_yaml
+from fraud_detection.common.device import get_device
+from fraud_detection.external.elliptic import (
+    ANCESTOR_FEATURES,
+    Elliptic,
+    ancestor_features,
+    load,
+)
+from fraud_detection.external.elliptic_sage import scores
+from fraud_detection.external.paired import Comparison
+from fraud_detection.external.training import Boosting, as_json, boosted, section
+
+Floats = NDArray[np.float64]
+Mask = NDArray[np.bool_]
+
+E1, E2, E3 = "E1 own features", "E2 + ancestor features", "E3 + GraphSAGE"
+CONTROL, LEAKING = "E3 without links (control)", "All 165 columns (LEAKS)"
+STEPS = [(E2, E1), (E3, E2), (E3, E1), (E3, CONTROL), (LEAKING, E1)]
+
+
+class Network(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    hidden: int
+    layers: int
+    dropout: float
+    epochs: int
+    learning_rate: float
+
+
+class EllipticConfig(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    fit: tuple[int, int]
+    choose: tuple[int, int]
+    test: dict[str, tuple[int, int]]
+    alerts_per_step: int
+    training_seeds: list[int]
+    folds: int
+    network: Network
+    boosting: Boosting
+
+    def __post_init__(self) -> None:
+        ends = [self.fit, self.choose, *self.test.values()]
+        if any(a[1] >= b[0] for a, b in itertools.pairwise(ends)):
+            raise ValueError("the windows must follow each other without overlap")
+
+
+def inside(d: Elliptic, window: tuple[int, int]) -> Mask:
+    return (d.step >= window[0]) & (d.step <= window[1])
+
+
+def network_feature(d: Elliptic, cfg: EllipticConfig, seed: int, *, use_links: bool) -> Floats:
+    """Out-of-fold scores on the fitting steps, scores of the final network everywhere else."""
+    device, settings = get_device(), msgspec.to_builtins(cfg.network)
+    fit = inside(d, cfg.fit)
+    block = (d.step - cfg.fit[0]) * cfg.folds // (cfg.fit[1] - cfg.fit[0] + 1)
+    out = scores(d, fit, device, use_links=use_links, seed=100 * seed, **settings)
+    for fold in range(cfg.folds):
+        held = fit & (block == fold)
+        other = scores(
+            d, fit & ~held, device, use_links=use_links, seed=100 * seed + 1 + fold, **settings
+        )
+        out[held] = other[held]
+    return out[:, None].astype(np.float64)
+
+
+def all_scores(d: Elliptic, cfg: EllipticConfig) -> dict[str, list[Floats]]:
+    ancestors = ancestor_features(d)
+    assert ancestors.shape[1] == len(ANCESTOR_FEATURES)
+    base = np.concatenate([d.own, ancestors], 1)
+    known = d.label >= 0
+    fit, stop = inside(d, cfg.fit) & known, inside(d, cfg.choose) & known
+    out: dict[str, list[Floats]] = {m: [] for m in (E1, E2, CONTROL, E3, LEAKING)}
+    for seed in cfg.training_seeds:
+        linked = network_feature(d, cfg, seed, use_links=True)
+        unlinked = network_feature(d, cfg, seed, use_links=False)
+        inputs = {
+            E1: d.own,
+            E2: base,
+            CONTROL: np.concatenate([base, unlinked], 1),
+            E3: np.concatenate([base, linked], 1),
+            LEAKING: d.x,
+        }
+        for name, x in inputs.items():
+            out[name].append(boosted(x.astype(np.float32), d.label, fit, stop, cfg.boosting, seed))
+    return out
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default="configs/external_elliptic.yaml")
+    parser.add_argument("--data", type=Path, default=Path("data/external/elliptic"))
+    parser.add_argument("--test", action="store_true")
+    parser.add_argument("--out", type=Path, default=Path("reports"))
+    args = parser.parse_args()
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
+    cfg = load_yaml(args.config, EllipticConfig)
+    d = load(args.data)
+    scored = all_scores(d, cfg)
+    windows = cfg.test if args.test else {"development": cfg.choose}
+    lines: list[str] = []
+    saved: dict[str, object] = {}
+    for title, window in windows.items():
+        rows = inside(d, window) & (d.label >= 0)
+        y = d.label[rows] == 1
+        parts = {m: [s[rows] for s in runs] for m, runs in scored.items()}
+        c = Comparison(d.step[rows], y, parts, cfg.alerts_per_step)
+        counts = f"{y.sum():,} illicit of {len(y):,} labelled transactions."
+        lines += section(c, STEPS, f"Steps {window[0]}-{window[1]}: {title}", counts)
+        saved[title] = as_json(c, STEPS)
+    print("\n".join(lines))
+    if args.test:
+        args.out.mkdir(parents=True, exist_ok=True)
+        head = (
+            "# Phase 2b: Elliptic Bitcoin dataset\n\n"
+            "Generated by `make elliptic`; do not edit by hand. Protocol: PLAN.md §0.19. Mean of "
+            f"{len(cfg.training_seeds)} training seeds; brackets are 95% intervals from resampling "
+            "whole time steps and training seeds. Transactions without a label are not scored. "
+            "The last model uses "
+            "columns that contain the future and is only here to show what the leak is worth.\n"
+        )
+        (args.out / "phase2b_elliptic.md").write_text(head + "\n".join(lines) + "\n", "utf-8")
+        (args.out / "phase2b_elliptic.json").write_text(json.dumps(saved, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

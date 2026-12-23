@@ -1,0 +1,22 @@
+# Elliptic Bitcoin dataset (PLAN.md §0.19). Chosen on time steps 30-34 only.
+fit: [1, 29]
+choose: [30, 34]           # early stopping and every design choice
+test:
+  before the market closed: [35, 42]
+  after the market closed: [43, 49]
+alerts_per_step: 100
+training_seeds: [1, 2, 3, 4, 5]
+folds: 5                   # blocks of time steps for out-of-fold network scores
+network: {hidden: 64, layers: 2, dropout: 0.2, epochs: 200, learning_rate: 0.01}
+boosting:
+  params:
+    learning_rate: 0.03
+    num_leaves: 31
+    min_data_in_leaf: 40
+    feature_fraction: 0.7
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 5.0
+  num_boost_round: 2000
+  early_stopping_rounds: 100
+  num_threads: 8

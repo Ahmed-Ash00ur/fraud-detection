@@ -2,7 +2,7 @@
 EXTRA ?= gpu
 RUN = uv run --extra $(EXTRA)
 
-.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare
+.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee
 SEED ?= 42
 SEEDS ?= 42 1 2 3 4
 
@@ -61,6 +61,13 @@ compare: seeds
 
 serve:
 	$(RUN) uvicorn --factory fraud_detection.serving.app:create_default_app --port 8000
+
+# Public datasets; README.md says how to get them.
+elliptic:
+	$(RUN) python -m fraud_detection.external.validate_elliptic --test
+
+ieee:
+	$(RUN) python -m fraud_detection.external.validate_ieee --test
 
 up:
 	docker compose up -d --wait
