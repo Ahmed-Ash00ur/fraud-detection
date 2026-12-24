@@ -38,6 +38,8 @@ class Decision(msgspec.Struct, frozen=True):
     review_price_egp: float  # what a review had to save to be chosen
     model_version: str
     scored_at_ms: int
+    # Which side an analyst had frozen. Such a payment is blocked whatever its score.
+    frozen: str | None
     # Kept for REVIEW and BLOCK, so the sink can explain them. JSON has no NaN: null means unknown.
     features: list[float | None] | None
 
@@ -77,7 +79,11 @@ class Scorer:
         if price is None:
             price = self._policy.fallback_review_price
         action, cost = decide(self._policy, probability, payment.amount, price)
-        value = review_value(expected_costs(self._policy, probability, payment.amount))
+        costs = expected_costs(self._policy, probability, payment.amount)
+        value = review_value(costs)
+        if state.frozen is not None:
+            # There is nothing left to review, so the budget controller must not learn from it.
+            action, cost, value = "BLOCK", costs["BLOCK"], 0.0
         return Decision(
             payment=payment,
             decision=action,
@@ -88,6 +94,7 @@ class Scorer:
             review_price_egp=price,
             model_version=self.version,
             scored_at_ms=time.time_ns() // 1_000_000,
+            frozen=state.frozen,
             features=None
             if action == "APPROVE"
             else [None if np.isnan(v) else float(v) for v in x[0]],

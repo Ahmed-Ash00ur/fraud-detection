@@ -22,6 +22,7 @@ from fraud_detection.decisioning.cost_engine import DecisionPolicy
 from fraud_detection.features.processor import UTC_OFFSET_MS
 from fraud_detection.features.redis_store import price_key
 from fraud_detection.features.state_backend import DAY
+from fraud_detection.stream.schema import SCHEMA
 from fraud_detection.stream.worker import stop_on_signal
 
 log = logging.getLogger(__name__)
@@ -68,6 +69,7 @@ async def run(settings: Settings, policy: DecisionPolicy, stop: asyncio.Event) -
         async with await psycopg.AsyncConnection.connect(
             settings.database_url, autocommit=True
         ) as db:
+            await db.execute(SCHEMA.encode())
             while not stop.is_set():
                 price = await current_price(db, policy)
                 if price is not None:

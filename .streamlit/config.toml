@@ -1,0 +1,15 @@
+# There is no login, so the dashboard only listens on this computer.
+[server]
+address = "localhost"
+port = 8501
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"  # the payment network is drawn for a light page
+primaryColor = "#1d4ed8"

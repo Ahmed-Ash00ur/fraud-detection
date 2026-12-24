@@ -29,6 +29,11 @@ def price_key(prefix: str) -> str:
     return f"{prefix}review-price"
 
 
+def frozen_key(prefix: str) -> str:
+    """A set of `account:<id>` and `device:<id>`."""
+    return f"{prefix}frozen"
+
+
 def script_keys(prefix: str, event: PaymentEvent) -> list[str]:
     payer, payee = event.payer_account_id, event.payee_id
     return [
@@ -44,6 +49,7 @@ def script_keys(prefix: str, event: PaymentEvent) -> list[str]:
         f"{prefix}device:{event.device_id or ''}",
         f"{prefix}subnet:{event.ip_subnet_24 or ''}",
         price_key(prefix),
+        frozen_key(prefix),
     ]
 
 
@@ -98,6 +104,7 @@ def parse(answer: bytes) -> EntityState:
         payee_senders_24h=int(v[24]),
         payee_cashout_24h=int(v[25]),
         review_price=None if v[26] == b"-" else float(v[26]),
+        frozen=None if v[27] == b"-" else v[27].decode(),
     )
     set_baseline(state, float(v[7]), float(v[8]), float(v[9]), float(v[10]))
     return state

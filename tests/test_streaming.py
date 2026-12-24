@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import msgspec
@@ -11,11 +10,10 @@ import numpy as np
 import psycopg
 import pytest
 from aiokafka import AIOKafkaConsumer, TopicPartition
-from aiokafka.admin import AIOKafkaAdminClient
 from conftest import ROOT, World
 from fastapi.testclient import TestClient
 from redis import Redis
-from services import database_schema, need, redis_namespace
+from services import until
 
 from fraud_detection.common.config import load_yaml
 from fraud_detection.common.schemas import PaymentEvent
@@ -31,34 +29,8 @@ from fraud_detection.serving.app import create_app
 from fraud_detection.serving.scorer import Decision, Scorer
 from fraud_detection.stream import budget_controller, sink, worker
 from fraud_detection.stream.publisher import DecisionPublisher
+from fraud_detection.stream.schema import SCHEMA
 from fraud_detection.stream.topics import Topics, create_topics, new_producer
-
-
-@pytest.fixture
-def live(world: World, model_dir: Path) -> Iterator[Settings]:
-    need(19092, "Redpanda")
-    with redis_namespace() as base, database_schema(base.database_url) as url:
-        settings = msgspec.structs.replace(
-            base,
-            topic_prefix=base.redis_prefix.replace(":", "."),
-            database_url=url,
-            raw_dir=world.raw,
-            model_dir=model_dir,
-            policy=ROOT / "configs/decision_policy.yaml",
-        )
-        try:
-            yield settings
-        finally:
-            asyncio.run(delete_topics(settings))
-
-
-async def delete_topics(settings: Settings) -> None:
-    admin = AIOKafkaAdminClient(bootstrap_servers=settings.kafka_bootstrap)
-    await admin.start()
-    try:
-        await admin.delete_topics(list(msgspec.structs.astuple(Topics.named(settings))))
-    finally:
-        await admin.close()
 
 
 async def end_offsets(settings: Settings, topic: str) -> int:
@@ -81,17 +53,6 @@ async def publish(settings: Settings, bodies: list[bytes]) -> None:
         await producer.flush()
     finally:
         await producer.stop()
-
-
-async def until(
-    done: Callable[[], bool], tasks: list[asyncio.Task[None]], timeout_s: float = 40
-) -> None:
-    async with asyncio.timeout(timeout_s):
-        while not done():
-            for task in tasks:
-                if task.done():
-                    task.result()
-            await asyncio.sleep(0.1)
 
 
 def stored(settings: Settings) -> dict[int, tuple[str, float, object]]:
@@ -190,9 +151,13 @@ def test_worker_waits_for_history(world: World, model_dir: Path) -> None:
 
 
 INSERT_DECISION = b"""
-INSERT INTO decisions VALUES (
-    %s, to_timestamp(%s / 1000.0), 'P2P_INSTANT', 'A', 'B', 'ACCOUNT', 1, 1, NULL, NULL,
-    '4829', 'PIN', %s, 0, 0, 0, %s, 0, 'm', NULL, now()
+INSERT INTO decisions (
+    transaction_id, event_ts, channel, payer_account_id, payee_id, payee_type, amount,
+    payer_balance_before, mcc, auth_method, decision, fraud_probability, raw_score,
+    expected_cost_egp, review_value_egp, review_price_egp, model_version, scored_at
+) VALUES (
+    %s, to_timestamp(%s / 1000.0), 'P2P_INSTANT', 'A', 'B', 'ACCOUNT', 1, 1,
+    '4829', 'PIN', %s, 0, 0, 0, %s, 0, 'm', now()
 )"""
 
 
@@ -209,7 +174,7 @@ def test_live_price_equals_the_backtest_price(live: Settings) -> None:
 
     async def prices() -> list[float | None]:
         async with await psycopg.AsyncConnection.connect(live.database_url) as db:
-            await db.execute(sink.SCHEMA.encode())
+            await db.execute(SCHEMA.encode())
             empty = await budget_controller.current_price(db, policy)
             async with db.cursor() as cursor:
                 await cursor.executemany(

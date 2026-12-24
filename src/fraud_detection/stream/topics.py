@@ -23,11 +23,12 @@ class Topics(msgspec.Struct, frozen=True):
     payments: str
     decisions: str
     rejected: str  # messages that can never be scored, kept for a person to look at
+    labels: str  # verdicts of analysts
 
     @classmethod
     def named(cls, settings: Settings) -> Topics:
         p = settings.topic_prefix
-        return cls(f"{p}payments", f"{p}decisions", f"{p}rejected")
+        return cls(f"{p}payments", f"{p}decisions", f"{p}rejected", f"{p}labels")
 
 
 async def create_topics(settings: Settings) -> None:

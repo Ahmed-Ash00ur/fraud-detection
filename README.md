@@ -4,9 +4,11 @@ Fraud detection for instant transfers and mobile wallets, built around the probl
 hard in practice: labels that arrive days late, fraudsters who change tactics, and a review team that
 can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1 to 3 are complete: simulator, point-in-time features, baselines, graph features,
-GraphSAGE, checks on two public datasets, and live scoring over HTTP and Redpanda. Of Phase 4, the review
-budget and the choice of model are done. Next: the analyst dashboard and live feedback.
+**Status:** Phases 1 to 4 are complete: simulator, point-in-time features, baselines, graph features,
+GraphSAGE, checks on two public datasets, live scoring over HTTP and Redpanda, the review budget, the
+analyst dashboard and live feedback. Next: monitoring and retraining.
+
+![The analyst dashboard: a queue, one open case with its reasons, and the payments around it](docs/dashboard.jpg)
 
 ## Results so far
 
@@ -111,7 +113,7 @@ PLAN.md section 0, items 24 and 25. Full table: [phase4_policy.md](reports/phase
 
 | | p50 | p95 | p99 | Errors |
 | :--- | ---: | ---: | ---: | ---: |
-| Worst run | 1.1 ms | 2.9 ms | 4.3 ms | 0 of 90,000 in all runs |
+| Worst run | 1.3 ms | 2.5 ms | 3.5 ms | 0 of 90,000 in all runs |
 | Target, set beforehand | < 10 ms | < 25 ms | < 50 ms | 0 |
 
 Requests leave on a fixed schedule and the clock starts when each was due, so a stalled server cannot hide
@@ -129,6 +131,29 @@ its queue. Everything ran on one laptop, without a network in between ([details]
   look new.
 - **The budget holds live too.** Over four simulated days sent through the real services, reviews came to
   104, 101, 100 and 99 a day. The first day had no history to set a price from and used a fixed one.
+
+### What the analyst sees and changes
+
+The picture at the top is a real case from a trial run: an account that sends three transfers within 12
+minutes, from a device it never used, at 76 times its usual amount. All data is simulated.
+
+- **Made for the common case.** About 7 in 8 reviews are honest payments. Clearing one takes a single key
+  and the next case opens. A second press within a second is ignored, so no case is decided unseen.
+- **Reasons as facts.** The model's features are turned into sentences, with how much each raised the score.
+- **A verdict acts at once.** The analyst can freeze the accounts or the device behind a fraud. In a
+  trial with 14 confirmed frauds, scoring knew within 0.25 s. A test in CI runs the whole loop on real services:
+  confirm one transfer of a mule chain, and the next one is blocked.
+- **No verdict is lost.** PostgreSQL holds the truth and a small program copies it to Redis and Redpanda. If
+  Redis loses its data, the freezes come back by themselves.
+- **Mistakes can be undone.** Verdicts are only added, and the newest counts. If two analysts answer the same
+  case, the second is told.
+- **What the trial caught:** for card testing, the dashboard first suggested freezing the payer. That is
+  the victim, whose own small payments were then declined. It now suggests only the device.
+- **Labels keep their origin.** Analysts only judge payments the model already doubted, so their labels are
+  not a fair sample. Each stays linked to the score and price that chose it, for retraining to use.
+
+How much money the freezes save has not been measured. There is no login: the dashboard and its API only
+listen on your own computer.
 
 ### How far to trust this
 
@@ -168,6 +193,9 @@ flowchart LR
     W --> D
     D --> S["Sink<br/>adds SHAP reasons"] --> PG[("PostgreSQL")]
     PG --> B["Budget controller"] -->|"price of a review"| R
+    PG <--> RA["Analyst API"] <--> UI["Dashboard<br/>Streamlit"]
+    PG --> F["Feedback worker"] -->|"frozen accounts and devices"| R
+    F --> L[["Redpanda<br/>labels"]]
 ```
 
 The API and the worker run the same code: features, LightGBM in ONNX Runtime, then approve, review or block
@@ -209,11 +237,9 @@ The live system, after `make pipeline`:
 ```bash
 make up             # Redpanda, Redis and PostgreSQL in Docker; make down stops them
 make load-state     # 60 days of payments into Redis, about two minutes
-make serve          # scoring API on http://localhost:8000/docs
-make worker         # in a second terminal: scores payments from the stream
-make sink           # in a third: stores decisions in PostgreSQL
-make budget         # in a fourth: keeps reviews near 100 a day
-make replay         # in a fifth: sends payments from day 60 on, 30 a second
+make live           # everything: scoring API on http://localhost:8000/docs, workers and the
+                    # dashboard on http://localhost:8501
+make replay         # in a second terminal: sends payments from day 60 on, 30 a second
 make load-test      # the latency table; first `make seeds SEEDS=101`
 ```
 

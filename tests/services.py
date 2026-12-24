@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
+import msgspec
 import psycopg
 import pytest
+from aiokafka.admin import AIOKafkaAdminClient
 from redis import Redis
 
 from fraud_detection.common.settings import Settings
 from fraud_detection.features.redis_store import clear
+from fraud_detection.stream.topics import Topics
 
 
 def need(port: int, name: str) -> None:
@@ -48,3 +52,23 @@ def database_schema(url: str) -> Iterator[str]:
             yield f"{url}?options=-csearch_path%3D{schema}"
         finally:
             db.execute(f"DROP SCHEMA {schema} CASCADE".encode())
+
+
+async def delete_topics(settings: Settings) -> None:
+    admin = AIOKafkaAdminClient(bootstrap_servers=settings.kafka_bootstrap)
+    await admin.start()
+    try:
+        await admin.delete_topics(list(msgspec.structs.astuple(Topics.named(settings))))
+    finally:
+        await admin.close()
+
+
+async def until(
+    done: Callable[[], bool], tasks: list[asyncio.Task[None]], timeout_s: float = 40
+) -> None:
+    async with asyncio.timeout(timeout_s):
+        while not done():
+            for task in tasks:
+                if task.done():
+                    task.result()
+            await asyncio.sleep(0.1)

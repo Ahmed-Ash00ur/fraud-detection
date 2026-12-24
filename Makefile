@@ -2,7 +2,7 @@
 EXTRA ?= gpu
 RUN = uv run --extra $(EXTRA)
 
-.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies
+.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies feedback review dashboard live
 SEED ?= 42
 SEEDS ?= 42 1 2 3 4
 
@@ -67,7 +67,7 @@ policies:
 	PY="$(RUN) python" bash scripts/run_seeds.sh 11 12 13 14 15
 	$(RUN) python -m fraud_detection.models.policies --seeds 11 12 13 14 15 --out reports
 
-# The live system, after `make up pipeline`. Run serve, worker, sink and budget in separate terminals.
+# The live system, after `make up pipeline load-state`. `make live` runs all of it in one terminal.
 LIVE_DAY ?= 60
 TPS ?= 30
 
@@ -87,6 +87,19 @@ sink:
 
 budget:
 	$(RUN) python -m fraud_detection.stream.budget_controller
+
+feedback:
+	$(RUN) python -m fraud_detection.stream.feedback
+
+# For analysts: the API on port 8001 and the dashboard on port 8501. Both only on this computer.
+review:
+	$(RUN) uvicorn --factory fraud_detection.review.app:create_default_app --port 8001 --no-access-log
+
+dashboard:
+	$(RUN) streamlit run src/fraud_detection/review/dashboard.py
+
+live:
+	$(MAKE) -j7 serve worker sink budget feedback review dashboard
 
 replay:
 	$(RUN) python -m fraud_detection.stream.replay send --from-day $(LIVE_DAY) --tps $(TPS)

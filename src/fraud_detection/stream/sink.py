@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
-from pathlib import Path
 
 import lightgbm as lgb
 import msgspec
@@ -25,17 +24,17 @@ from fraud_detection.common.settings import Settings
 from fraud_detection.features.processor import FEATURES
 from fraud_detection.models.train_lgbm import Model
 from fraud_detection.serving.scorer import Decision
+from fraud_detection.stream.schema import SCHEMA
 from fraud_detection.stream.topics import Topics, create_topics
 from fraud_detection.stream.worker import stop_on_signal
 
 log = logging.getLogger(__name__)
-SCHEMA = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
 TOP_REASONS = 5
 COLUMNS = (
     "transaction_id", "event_ts", "channel", "payer_account_id", "payee_id", "payee_type",
     "amount", "payer_balance_before", "device_id", "ip_subnet_24", "mcc", "auth_method",
-    "decision", "fraud_probability", "raw_score", "expected_cost_egp", "review_value_egp",
-    "review_price_egp", "model_version", "reasons", "scored_at",
+    "decision", "frozen", "fraud_probability", "raw_score", "expected_cost_egp", "review_value_egp",
+    "review_price_egp", "model_version", "reasons", "features", "scored_at",
 )  # fmt: skip
 INSERT = (
     f"INSERT INTO decisions ({', '.join(COLUMNS)}) VALUES ({', '.join(['%s'] * len(COLUMNS))}) "
@@ -80,9 +79,11 @@ def rows_for(decisions: list[Decision], booster: lgb.Booster) -> list[tuple[obje
         (
             p.transaction_id, time_of(p.event_ts_ms), p.channel, p.payer_account_id, p.payee_id,
             p.payee_type, p.amount, p.payer_balance_before, p.device_id, p.ip_subnet_24, p.mcc,
-            p.auth_method, d.decision, d.fraud_probability, d.raw_score, d.expected_cost_egp,
-            d.review_value_egp, d.review_price_egp, d.model_version,
-            reasons.get(p.transaction_id), time_of(d.scored_at_ms),
+            p.auth_method, d.decision, d.frozen, d.fraud_probability, d.raw_score,
+            d.expected_cost_egp, d.review_value_egp, d.review_price_egp, d.model_version,
+            reasons.get(p.transaction_id),
+            None if d.features is None else Jsonb(dict(zip(FEATURES, d.features, strict=True))),
+            time_of(d.scored_at_ms),
         )
         for d in decisions
         for p in (d.payment,)
@@ -99,7 +100,7 @@ async def run(settings: Settings, booster: lgb.Booster, stop: asyncio.Event) -> 
         auto_offset_reset="earliest",
     )
     async with await psycopg.AsyncConnection.connect(settings.database_url) as db:
-        await db.execute(SCHEMA)
+        await db.execute(SCHEMA.encode())
         await db.commit()
         await consumer.start()
         try:

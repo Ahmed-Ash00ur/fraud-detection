@@ -265,6 +265,48 @@
       expires after two minutes and a fixed price is used, which does not enforce the budget.
       Latency measured again with the price in the path: worst p99 4.3 ms, no errors in 90,000 requests.
 
+27. **Design of the feedback loop and the dashboard.** Written before building them. Where it disagrees with
+    later sections, this item wins.
+    - *One place of truth.* A verdict is saved in PostgreSQL before the analyst sees it accepted. A separate
+      program (`stream/feedback.py`) then publishes it to `events.labels` and copies the freezes to Redis. If
+      Redpanda or Redis is away, or Redis loses its data, it catches up from PostgreSQL. No verdict is lost.
+    - *What a fraud verdict does at once.* The analyst freezes the payer, the payee account, the device, or
+      none of them. The scoring script reads the freezes in the same atomic step as the history, and any
+      payment that touches one is blocked. This replaces the graph step of Phase 4 below, since no graph
+      model is served (item 26). The model's score itself does not change.
+    - *The victim is not the suspect.* The suggestion depends on the type of fraud: whoever was tricked into paying, or whose account or card
+      was stolen, is never suggested. Merchants and cash-out agents cannot be frozen here: one click
+      would stop hundreds of honest customers.
+    - *Mistakes can be undone.* Verdicts are only ever added. The newest one counts, and it lifts the freezes
+      of the one it replaces. If two analysts decide the same case, the second is told, not overwritten.
+    - *Labels for retraining keep their origin.* Analysts only see payments the model already doubted, so
+      their labels are not a fair sample. Each one stays linked to the decision, score, review value and price
+      that chose it. A payment blocked by a freeze gets no label: calling it fraud would let the system
+      confirm its own guesses. `reported_at` follows the clock of the payments, so replays work too.
+    - *Queue:* open reviews by review value, the measure that chose them, not by probability times amount as
+      written below. Automatic blocks are listed too, because about 16 a day hit honest customers.
+    - *Clearing an honest payment is the common case* (about 7 of 8 reviews), so it takes one key, and the next
+      case opens by itself.
+    - *Reasons* are stated as facts in words ("4 accounts used this device in 24 hours"), with their weight. The
+      network shows payments up to two steps away within 24 hours, and does not follow shops or agents further.
+    - *A separate service:* the scoring API does not depend on PostgreSQL, so the analyst API is its own program.
+      The dashboard only talks to that API. Neither has a login; both listen on this computer only.
+    - *Acceptance, with real services:* (1) in a mule chain, confirming one transfer blocks the next one within
+      2 seconds; (2) after Redis loses its data, the freezes come back by themselves; (3) without freezes,
+      scores and decisions are what they were; (4) the latency targets of item 22 still hold.
+    - *Not claimed:* how much money the freezes save. That needs its own protocol and new worlds.
+28. **Result of item 27.** All four acceptance criteria are met.
+    - *Loop:* `tests/test_feedback.py` runs it on real Redis, Redpanda and PostgreSQL, also after the freezes
+      are deleted from Redis and after a verdict is changed. In a trial on seed 42 (days 60 and 61), 14 frauds
+      were confirmed and each freeze was live after at most 0.25 s (median 0.17 s).
+    - *Latency with the freeze check in the path:* worst run p50 1.3, p95 2.5, p99 3.5 ms; no errors in 90,000 requests.
+    - *Changed after the trial:* card testing suggested freezing the payer and the device. The payer is the
+      victim there: one customer's own payments were declined the next day. Only the device is suggested now.
+    - *Changed from the plan:* Graphviz, which Streamlit draws by itself, instead of PyVis. No scenario badge:
+      the model does not know the type of fraud, and guessing one would steer the analyst.
+    - *Limits:* no login and no roles. A freeze stays until its verdict is changed. A held payment is only
+      marked; sending or returning the money would be the job of the payment system.
+
 ---
 
 ## 1. Opinionated Tech Stack

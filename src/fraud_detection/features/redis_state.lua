@@ -9,7 +9,7 @@ local LATE = 10 * MINUTE -- how much older than the newest payment one may be an
 local EWMA_TAU = 30 * DAY
 
 local ready, seen, payer, sent, payer_inflow, payee_inflow, senders, payer_cashouts,
-  payee_cashouts, device_accounts, subnet_accounts, price = unpack(KEYS)
+  payee_cashouts, device_accounts, subnet_accounts, price, frozen = unpack(KEYS)
 local now_text, amount_text, spent_text, log_text, transaction, payer_id, payee_id, device, subnet,
   lat, lon, channel, fingerprint, remember = unpack(ARGV)
 local now = tonumber(now_text)
@@ -56,6 +56,10 @@ local function first_seen(value)
   return '-'
 end
 
+local function is_frozen(entity)
+  return redis.call('SISMEMBER', frozen, entity) == 1
+end
+
 -- 1. Read.
 local n1, n5, n60, n24, s5, s60, s24 = 0, 0, 0, 0, 0, 0, 0
 local rows = payments(sent, DAY)
@@ -79,6 +83,12 @@ local p = redis.call('HMGET', payer, 'last', 'lat', 'lon', 'w', 'total', 'log', 
   'devices', device_field, payee_field)
 local last = p[1] and math.min(tonumber(p[1]), now)
 
+-- What an analyst froze (stream/feedback.py keeps the set up to date).
+local held = '-'
+if is_frozen('account:' .. payer_id) then held = 'payer'
+elseif is_frozen('account:' .. payee_id) then held = 'payee'
+elseif device ~= '' and is_frozen('device:' .. device) then held = 'device' end
+
 local answer = table.concat({
   int(n1), int(n5), int(n60), int(n24), int(s5), int(s60), int(s24),
   p[4] or '0', p[5] or '0', p[6] or '0', p[7] or '0',
@@ -91,7 +101,8 @@ local answer = table.concat({
   int(in60), int(in24), int(insum),
   int(distinct(senders, HOUR)), int(distinct(senders, DAY)),
   int(total(payee_cashouts, DAY)),
-  redis.call('GET', price) or '-', -- kept with the answer, so that a retry is decided alike
+  -- These two are kept with the answer, so that a retry is decided alike.
+  redis.call('GET', price) or '-', held,
 }, ' ')
 
 -- 2. Record.

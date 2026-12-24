@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,8 +12,10 @@ import numpy as np
 import polars as pl
 import pytest
 from numpy.typing import NDArray
+from services import database_schema, delete_topics, need, redis_namespace
 
 from fraud_detection.common.config import load_yaml
+from fraud_detection.common.settings import Settings
 from fraud_detection.features.offline_replay import events_from, load_reference, replay
 from fraud_detection.features.processor import FEATURES, FeatureProcessor
 from fraud_detection.features.state_backend import InMemoryBackend
@@ -89,3 +93,21 @@ def model_dir(world: World, tmp_path_factory: pytest.TempPathFactory) -> Path:
     fitted.save(directory)
     (directory / "model.onnx").write_bytes(convert(fitted.booster))
     return directory
+
+
+@pytest.fixture
+def live(world: World, model_dir: Path) -> Iterator[Settings]:
+    need(19092, "Redpanda")
+    with redis_namespace() as base, database_schema(base.database_url) as url:
+        settings = msgspec.structs.replace(
+            base,
+            topic_prefix=base.redis_prefix.replace(":", "."),
+            database_url=url,
+            raw_dir=world.raw,
+            model_dir=model_dir,
+            policy=ROOT / "configs/decision_policy.yaml",
+        )
+        try:
+            yield settings
+        finally:
+            asyncio.run(delete_topics(settings))

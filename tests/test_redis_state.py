@@ -16,7 +16,7 @@ from services import redis_namespace
 from fraud_detection.common.schemas import PaymentEvent
 from fraud_detection.common.settings import Settings
 from fraud_detection.features.offline_replay import events_from
-from fraud_detection.features.redis_store import RedisStore, clear, load_history
+from fraud_detection.features.redis_store import RedisStore, clear, frozen_key, load_history
 from fraud_detection.features.state_backend import DAY, HOUR, MINUTE, EntityState, InMemoryBackend
 from fraud_detection.features.state_store import StateUnavailable, TransactionConflict
 
@@ -158,3 +158,23 @@ def test_missing_history_is_refused(live: Settings) -> None:
     nowhere = msgspec.structs.replace(live, redis_url="redis://localhost:1")
     with pytest.raises(StateUnavailable):
         observe_all(nowhere, [payment(3, T0 + 2)])
+
+
+def test_a_payment_that_touches_something_frozen_says_so(live: Settings) -> None:
+    start_empty(live)
+    client, key = Redis.from_url(live.redis_url), frozen_key(live.redis_prefix)
+
+    def held(i: int, **changes: object) -> str | None:
+        return observe_all(live, [payment(i, T0 + i, **changes)])[0].frozen
+
+    assert held(1) is None
+    for i, (entity, side) in enumerate(
+        [("account:A", "payer"), ("account:B", "payee"), ("device:D", "device")], start=2
+    ):
+        client.sadd(key, entity)
+        assert held(i) == side
+        client.srem(key, entity)
+        assert held(i) == side  # a repeated request keeps its answer
+    client.sadd(key, "device:", "device:B", "account:D")  # other kinds, and no device at all
+    assert held(9) is None
+    assert held(10, device_id=None) is None

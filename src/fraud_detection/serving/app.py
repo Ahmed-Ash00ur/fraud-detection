@@ -34,6 +34,7 @@ class ScoreResponse(BaseModel):
     fraud_probability: float
     raw_score: float
     expected_cost_egp: float
+    frozen: str | None  # payer, payee or device, when an analyst froze it
     model_version: str
     latency_ms: float
 
@@ -91,6 +92,7 @@ def create_app(scorer: Scorer, store: StateStore, publisher: Publisher | None = 
             fraud_probability=decision.fraud_probability,
             raw_score=decision.raw_score,
             expected_cost_egp=decision.expected_cost_egp,
+            frozen=decision.frozen,
             model_version=decision.model_version,
             latency_ms=round((time.perf_counter() - started) * 1000, 3),
         )
