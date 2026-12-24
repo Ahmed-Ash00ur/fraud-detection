@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import msgspec
+import numpy as np
 import psycopg
 import pytest
 from aiokafka import AIOKafkaConsumer, TopicPartition
@@ -16,16 +17,19 @@ from fastapi.testclient import TestClient
 from redis import Redis
 from services import database_schema, need, redis_namespace
 
+from fraud_detection.common.config import load_yaml
 from fraud_detection.common.schemas import PaymentEvent
 from fraud_detection.common.settings import Settings
+from fraud_detection.decisioning.budget import review_price
+from fraud_detection.decisioning.cost_engine import DecisionPolicy
 from fraud_detection.features.offline_replay import events_from
-from fraud_detection.features.redis_store import RedisStore, load_history
-from fraud_detection.features.state_backend import EntityState
+from fraud_detection.features.redis_store import RedisStore, load_history, price_key
+from fraud_detection.features.state_backend import DAY, HOUR, EntityState
 from fraud_detection.features.state_store import LocalStore, StateUnavailable
 from fraud_detection.models.train_lgbm import Model
 from fraud_detection.serving.app import create_app
-from fraud_detection.serving.scorer import Scorer
-from fraud_detection.stream import sink, worker
+from fraud_detection.serving.scorer import Decision, Scorer
+from fraud_detection.stream import budget_controller, sink, worker
 from fraud_detection.stream.publisher import DecisionPublisher
 from fraud_detection.stream.topics import Topics, create_topics, new_producer
 
@@ -183,3 +187,67 @@ def test_worker_waits_for_history(world: World, model_dir: Path) -> None:
         worker.score_one(body, Scorer.load(settings), Recovering(), asyncio.Event())
     )
     assert decision is not None
+
+
+INSERT_DECISION = b"""
+INSERT INTO decisions VALUES (
+    %s, to_timestamp(%s / 1000.0), 'P2P_INSTANT', 'A', 'B', 'ACCOUNT', 1, 1, NULL, NULL,
+    '4829', 'PIN', %s, 0, 0, 0, %s, 0, 'm', NULL, now()
+)"""
+
+
+def test_live_price_equals_the_backtest_price(live: Settings) -> None:
+    """The controller reads PostgreSQL; the backtest reads arrays. Both must set one price."""
+    midnight = 1_770_069_600_000  # in Cairo
+    rng = np.random.default_rng(3)
+    since = rng.integers(-7 * DAY, 9 * HOUR, 6000)  # a week, and today until 09:00
+    since[0] = 9 * HOUR
+    values = np.round(rng.normal(0, 100, 6000), 3)
+    policy = load_yaml(live.policy, DecisionPolicy)
+    today = np.flatnonzero(since >= 0)
+    reviewed = set(today[:40].tolist())
+
+    async def prices() -> list[float | None]:
+        async with await psycopg.AsyncConnection.connect(live.database_url) as db:
+            await db.execute(sink.SCHEMA.encode())
+            empty = await budget_controller.current_price(db, policy)
+            async with db.cursor() as cursor:
+                await cursor.executemany(
+                    INSERT_DECISION,
+                    [
+                        (i, midnight + int(t), "REVIEW" if i in reviewed else "APPROVE", v)
+                        for i, (t, v) in enumerate(zip(since, values.tolist(), strict=True))
+                    ],
+                )
+            normal = await budget_controller.current_price(db, policy)
+            await db.execute(b"UPDATE decisions SET decision = 'REVIEW'")
+            return [empty, normal, await budget_controller.current_price(db, policy)]
+
+    past = (since < 0) & (values > 0)
+    expected = review_price(values[past], since[past] % DAY, 9 * HOUR, 100 - len(reviewed))
+    assert expected > 0
+    assert asyncio.run(prices()) == [None, expected, budget_controller.NO_MORE_REVIEWS]
+
+
+def test_the_price_reaches_the_decision(world: World, live: Settings) -> None:
+    client = Redis.from_url(live.redis_url)
+    load_history(client, live.redis_prefix, [])
+    scorer = Scorer.load(live)
+    first, second, third = events_from(world.tables["transactions"].head(3))
+    key = price_key(live.redis_prefix)
+
+    async def go() -> list[Decision]:
+        store = RedisStore.connect(live.redis_url, live.redis_prefix)
+        try:
+            out = [scorer(first, await store.observe(first))]
+            client.set(key, "123.456")
+            out.append(scorer(second, await store.observe(second)))
+            client.set(key, "999.0")
+            out.append(scorer(second, await store.observe(second)))  # a retry is decided alike
+            out.append(scorer(third, await store.observe(third)))
+        finally:
+            await store.close()
+        return out
+
+    fallback = load_yaml(live.policy, DecisionPolicy).fallback_review_price
+    assert [d.review_price_egp for d in asyncio.run(go())] == [fallback, 123.456, 123.456, 999.0]

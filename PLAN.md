@@ -209,6 +209,61 @@
       account's payments in 24 hours (at most 79 here); a real billing hub would need sums per time bucket.
       Repeats are recognised for one hour. The API answers even if Redpanda is down; it keeps up to 20,000
       unpublished decisions per process, counts what it drops, and loses them if it is killed.
+24. **Phase 4 protocol for the alert budget and the graph decision.** Written before any policy or model was
+    scored this way. Where it disagrees with later sections, this item wins.
+    - *Policy:* each payment gets the cheapest of APPROVE, REVIEW and BLOCK by expected cost. REVIEW also
+      pays a price for using scarce analyst time. The value of a review is what it saves over the better
+      of the other two, and a payment is reviewed when that value is above the price.
+    - *Price:* recomputed every minute from the past only. It is the price at which the last 7 days, from the
+      same time of day on, would have used what is left of today's 100 reviews. No review is chosen with
+      knowledge of later payments, unlike the "best 100 of the day" of Phases 1 and 2.
+    - *Money, primary measure:* net EGP saved a day, counting each stolen pound once. Stopping the victim's
+      payment saves it. Stopping a mule transfer saves only stolen money that still flows through it, followed
+      payment by payment through the theft. Analysts stop 92% of reviewed fraud, BLOCK stops all of it.
+      Review cost and friction for honest customers are subtracted.
+    - *Money, second measure:* the counting of Phase 2, where mule transfers save nothing. Phase 2 already
+      showed that GraphSAGE finds more mule transfers, so the new counting may favour it. That is why the
+      old one stays as a check.
+    - *Development:* seeds 101 and 102, days 53-59. Only three things are chosen there, by the primary
+      measure: ranking by probability or by review value; whether automatic BLOCK is allowed; and which
+      graph model (2 or 3) is the candidate. The 7 days and the one minute are not tuned.
+    - *Confirmation:* once, on five new worlds (seeds 11-15), days 60-90. The seeds of Phase 2 have been
+      seen and are not used. Recipe and hyperparameters are those of Phase 2.
+    - *Decision rule:* the candidate is served only if, against the tabular model under the same policy,
+      (1) the 95% t-interval of the primary difference over the five worlds is above zero, (2) the mean
+      gain is at least 5% of what the tabular model saves, since a live graph service has a cost of its own, and
+      (3) the mean of the second measure is not lower. Otherwise the tabular model stays.
+    - *Either way* the public data of item 21 did not confirm a graph gain, and that stays next to the result.
+25. **Phase 4 choices, fixed on seeds 101 and 102 before the confirmation was run.** Net EGP a day by the
+    primary measure, seed 101 / seed 102:
+
+    | Model | Probability | Review value | Review value + BLOCK |
+    | :--- | ---: | ---: | ---: |
+    | M1 tabular | 147,684 / 144,877 | 150,593 / 196,612 | 161,348 / 219,389 |
+    | M2 graph features | 144,637 / 148,671 | 153,567 / 204,167 | 165,233 / 225,193 |
+    | M3 GraphSAGE | 146,258 / 135,682 | 145,974 / 194,867 | 167,201 / 219,888 |
+
+    - *Policy:* rank by review value, with automatic BLOCK. Reviewing the best 100 of the day in hindsight
+      would save only 0.4% more for M1, so the live price loses little.
+    - *Candidate:* Model 2 (mean 195,213 against 193,544 for Model 3 and 190,368 for Model 1). Its lead over
+      the tabular model is 2.5% here, below the 5% that the rule asks for.
+    - *BLOCK is not free:* it declines about 16 honest payments a day with Model 1, out of some 23,000. Their cost
+      is an assumption in `configs/decision_policy.yaml`.
+26. **Phase 4 result: the policy is confirmed, the graph model is not served** (`reports/phase4_policy.md`;
+    seeds 11-15, scored once).
+    - *Policy:* review value with BLOCK saves 27,825 EGP a day more than ranking by probability
+      [17,485, 38,164], or 24%. Ranking alone gives 15,050 [7,151, 22,949] and BLOCK 12,774 [9,877, 15,672].
+    - *Graph, by the rule of item 24:* (1) the gain of Model 2 is +6,828 [1,850, 11,806], above zero;
+      (2) it is 4.7% of what the tabular model saves, below 5%; (3) the second measure gains too, +10,311.
+      Condition 2 fails, so the tabular model stays. The threshold was a judgement and the miss is small,
+      but moving it now would make it no threshold at all.
+    - *Not part of the rule:* Model 2 declines 6 honest payments a day against 16. Model 3 shows no certain
+      gain, +1,988 [-5,617, 9,593].
+    - *Consequence:* no live graph worker is built. Reopening the question needs a new protocol and new worlds.
+      The dashboard may still draw the payment network for an analyst, which needs no model.
+    - *Live:* `budget_controller.py` sets the price with the function of the backtest. If it stops, its price
+      expires after two minutes and a fixed price is used, which does not enforce the budget.
+      Latency measured again with the price in the path: worst p99 4.3 ms, no errors in 90,000 requests.
 
 ---
 

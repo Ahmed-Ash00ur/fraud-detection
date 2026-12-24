@@ -49,6 +49,8 @@ class EntityState(msgspec.Struct):
     payee_senders_1h: int = 0
     payee_senders_24h: int = 0
     payee_cashout_24h: int = 0
+    # Not about the payment: the current price of an analyst's time, for the decision.
+    review_price: float | None = None
 
 
 class StateBackend(Protocol):

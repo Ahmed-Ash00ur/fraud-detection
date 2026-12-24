@@ -1,0 +1,932 @@
+{
+  "11": {
+    "M1 Tabular": {
+      "probability": {
+        "net": 115273.93990064517,
+        "net_victims_only": 89372.75990580644,
+        "reviews": 94.54838709677419,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5909245991129307,
+        "net_before_drift": 176846.03469173328,
+        "net_after_drift": 57550.101034
+      },
+      "value": {
+        "net": 127783.06458069675,
+        "net_victims_only": 108705.12012774192,
+        "reviews": 96.29032258064517,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.4458961474036851,
+        "net_before_drift": 198390.28516261335,
+        "net_after_drift": 61588.79528515
+      },
+      "value + block": {
+        "net": 138941.27834774196,
+        "net_victims_only": 125369.05496709674,
+        "reviews": 97.58064516129032,
+        "max_reviews": 100.0,
+        "blocks": 71.93548387096774,
+        "honest_blocks": 11.935483870967742,
+        "precision": 0.1385123966942149,
+        "net_before_drift": 213860.4674346666,
+        "net_after_drift": 68704.53857875001
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 139380.63156903227,
+        "net_victims_only": 126067.11972387097,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 69.93548387096774,
+        "honest_blocks": 10.709677419354838,
+        "precision": 0.14483870967741935,
+        "net_before_drift": 214128.400112,
+        "net_after_drift": 69304.59856
+      }
+    },
+    "M1b + report history": {
+      "probability": {
+        "net": 118877.58107940642,
+        "net_victims_only": 93530.75710129032,
+        "reviews": 95.09677419354838,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5898914518317503,
+        "net_before_drift": 179431.11178634662,
+        "net_after_drift": 62108.646041650005
+      },
+      "value": {
+        "net": 127877.2158791742,
+        "net_victims_only": 109754.78117548388,
+        "reviews": 96.35483870967742,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.44191496484767323,
+        "net_before_drift": 197564.79852000004,
+        "net_after_drift": 62545.1071534
+      },
+      "value + block": {
+        "net": 137202.55590412903,
+        "net_victims_only": 123936.01749483871,
+        "reviews": 98.09677419354838,
+        "max_reviews": 101.0,
+        "blocks": 71.0,
+        "honest_blocks": 14.064516129032258,
+        "precision": 0.12134166392634002,
+        "net_before_drift": 211790.47030666663,
+        "net_after_drift": 67276.38615174999
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 137684.9897828387,
+        "net_victims_only": 124365.7809219355,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 69.83870967741936,
+        "honest_blocks": 13.129032258064516,
+        "precision": 0.12193548387096774,
+        "net_before_drift": 211823.6026613333,
+        "net_after_drift": 68180.04020925
+      }
+    },
+    "M2 + graph features": {
+      "probability": {
+        "net": 117638.40297434837,
+        "net_victims_only": 97343.49032774192,
+        "reviews": 86.09677419354838,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6800299737729487,
+        "net_before_drift": 173562.85228485332,
+        "net_after_drift": 65209.23174575
+      },
+      "value": {
+        "net": 129652.81084420644,
+        "net_victims_only": 112130.07710774195,
+        "reviews": 87.16129032258064,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.578460399703923,
+        "net_before_drift": 199395.92222469338,
+        "net_after_drift": 64268.643925000004
+      },
+      "value + block": {
+        "net": 140729.09801651616,
+        "net_victims_only": 130015.38218064516,
+        "reviews": 83.09677419354838,
+        "max_reviews": 100.0,
+        "blocks": 58.29032258064516,
+        "honest_blocks": 4.451612903225806,
+        "precision": 0.30551242236024845,
+        "net_before_drift": 218499.23316906666,
+        "net_after_drift": 67819.596311
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 140828.91947264518,
+        "net_victims_only": 131292.801056129,
+        "reviews": 84.61290322580645,
+        "max_reviews": 100.0,
+        "blocks": 57.0,
+        "honest_blocks": 4.193548387096774,
+        "precision": 0.3145253526496378,
+        "net_before_drift": 218660.67481839994,
+        "net_after_drift": 67861.64883600001
+      }
+    },
+    "M3 + GraphSAGE": {
+      "probability": {
+        "net": 98033.11729194838,
+        "net_victims_only": 73752.4234832258,
+        "reviews": 83.80645161290323,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6801385681293303,
+        "net_before_drift": 153829.84430447998,
+        "net_after_drift": 45723.685717700006
+      },
+      "value": {
+        "net": 121935.1805703742,
+        "net_victims_only": 96064.03019225803,
+        "reviews": 85.12903225806451,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6028798787419477,
+        "net_before_drift": 201999.27001712,
+        "net_after_drift": 46875.09671405001
+      },
+      "value + block": {
+        "net": 130508.32800180645,
+        "net_victims_only": 110936.48698193546,
+        "reviews": 80.35483870967742,
+        "max_reviews": 101.0,
+        "blocks": 62.45161290322581,
+        "honest_blocks": 2.6451612903225805,
+        "precision": 0.2693697310317142,
+        "net_before_drift": 217026.92584373342,
+        "net_after_drift": 49397.142525
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 130433.86387987097,
+        "net_victims_only": 110847.62310774192,
+        "reviews": 81.80645161290323,
+        "max_reviews": 100.0,
+        "blocks": 61.645161290322584,
+        "honest_blocks": 2.7419354838709675,
+        "precision": 0.277602523659306,
+        "net_before_drift": 216882.4333250667,
+        "net_after_drift": 49388.330025
+      }
+    }
+  },
+  "12": {
+    "M1 Tabular": {
+      "probability": {
+        "net": 102859.43511961291,
+        "net_victims_only": 76678.6665787097,
+        "reviews": 97.38709677419355,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5521695925803246,
+        "net_before_drift": 150007.29052991996,
+        "net_after_drift": 58658.32067244999
+      },
+      "value": {
+        "net": 125161.11170005161,
+        "net_victims_only": 106148.821296129,
+        "reviews": 98.96774193548387,
+        "max_reviews": 103.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.36994784876140807,
+        "net_before_drift": 187806.72105456,
+        "net_after_drift": 66430.8529302
+      },
+      "value + block": {
+        "net": 138356.84493870966,
+        "net_victims_only": 127784.57603548387,
+        "reviews": 99.80645161290323,
+        "max_reviews": 101.0,
+        "blocks": 94.29032258064517,
+        "honest_blocks": 23.129032258064516,
+        "precision": 0.09049773755656108,
+        "net_before_drift": 205457.90677466663,
+        "net_after_drift": 75449.5994675
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 138757.7308109677,
+        "net_victims_only": 128183.98577870963,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 93.12903225806451,
+        "honest_blocks": 21.64516129032258,
+        "precision": 0.08516129032258064,
+        "net_before_drift": 206444.27580133328,
+        "net_after_drift": 75301.59488250001
+      }
+    },
+    "M1b + report history": {
+      "probability": {
+        "net": 107670.04349463228,
+        "net_victims_only": 76983.7101735484,
+        "reviews": 97.09677419354838,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5830564784053156,
+        "net_before_drift": 151210.50214453333,
+        "net_after_drift": 66850.86351035
+      },
+      "value": {
+        "net": 126305.6596912258,
+        "net_victims_only": 106089.82499290323,
+        "reviews": 98.45161290322581,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.3944954128440367,
+        "net_before_drift": 186699.5549213867,
+        "net_after_drift": 69686.38291295
+      },
+      "value + block": {
+        "net": 140652.3547192774,
+        "net_victims_only": 131699.91231741937,
+        "reviews": 99.74193548387096,
+        "max_reviews": 102.0,
+        "blocks": 95.51612903225806,
+        "honest_blocks": 22.774193548387096,
+        "precision": 0.09476067270375162,
+        "net_before_drift": 207642.76347999994,
+        "net_after_drift": 77848.8465061
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 140867.66819734193,
+        "net_victims_only": 131432.58837612902,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 94.3225806451613,
+        "honest_blocks": 21.483870967741936,
+        "precision": 0.09322580645161291,
+        "net_before_drift": 207923.85129999995,
+        "net_after_drift": 78002.49653860001
+      }
+    },
+    "M2 + graph features": {
+      "probability": {
+        "net": 113593.74160738065,
+        "net_victims_only": 93644.71372774195,
+        "reviews": 93.70967741935483,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6299483648881239,
+        "net_before_drift": 149172.45654261333,
+        "net_after_drift": 80238.6963556
+      },
+      "value": {
+        "net": 135355.2449560258,
+        "net_victims_only": 120334.72027741936,
+        "reviews": 95.80645161290323,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.4841750841750842,
+        "net_before_drift": 188505.73488981332,
+        "net_after_drift": 85526.66064310001
+      },
+      "value + block": {
+        "net": 151278.6074412903,
+        "net_victims_only": 145491.2268580645,
+        "reviews": 98.3225806451613,
+        "max_reviews": 100.0,
+        "blocks": 82.3225806451613,
+        "honest_blocks": 9.32258064516129,
+        "precision": 0.15748031496062992,
+        "net_before_drift": 214621.68625413338,
+        "net_after_drift": 91894.47105425
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 151447.79974219354,
+        "net_victims_only": 145505.46254064515,
+        "reviews": 99.96774193548387,
+        "max_reviews": 100.0,
+        "blocks": 81.64516129032258,
+        "honest_blocks": 8.225806451612904,
+        "precision": 0.15069377218457566,
+        "net_before_drift": 214868.0852573333,
+        "net_after_drift": 91991.28207175
+      }
+    },
+    "M3 + GraphSAGE": {
+      "probability": {
+        "net": 110450.03231886453,
+        "net_victims_only": 88558.9526735484,
+        "reviews": 86.61290322580645,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.7344506517690875,
+        "net_before_drift": 154757.04183381336,
+        "net_after_drift": 68912.2108986
+      },
+      "value": {
+        "net": 132127.58708763873,
+        "net_victims_only": 113274.2697587097,
+        "reviews": 88.58064516129032,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6070648215586307,
+        "net_before_drift": 192395.98320725333,
+        "net_after_drift": 75625.9657255
+      },
+      "value + block": {
+        "net": 145864.93000818058,
+        "net_victims_only": 135613.3910716129,
+        "reviews": 83.0,
+        "max_reviews": 100.0,
+        "blocks": 85.90322580645162,
+        "honest_blocks": 4.870967741935484,
+        "precision": 0.22541780023319083,
+        "net_before_drift": 212661.23480399998,
+        "net_after_drift": 83243.3942621
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 145908.84738482576,
+        "net_victims_only": 135700.86147225805,
+        "reviews": 83.61290322580645,
+        "max_reviews": 100.0,
+        "blocks": 85.3225806451613,
+        "honest_blocks": 4.580645161290323,
+        "precision": 0.22106481481481483,
+        "net_before_drift": 212679.05837706663,
+        "net_after_drift": 83311.7745796
+      }
+    }
+  },
+  "13": {
+    "M1 Tabular": {
+      "probability": {
+        "net": 130346.81669842581,
+        "net_victims_only": 106640.49271225806,
+        "reviews": 97.3225806451613,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6161750082863772,
+        "net_before_drift": 164646.84342928,
+        "net_after_drift": 98190.54163824998
+      },
+      "value": {
+        "net": 145675.18532846452,
+        "net_victims_only": 127965.12411225807,
+        "reviews": 97.29032258064517,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.4197612732095491,
+        "net_before_drift": 195826.84378736003,
+        "net_after_drift": 98658.00552324999
+      },
+      "value + block": {
+        "net": 159138.5173877419,
+        "net_victims_only": 149311.28600709676,
+        "reviews": 98.90322580645162,
+        "max_reviews": 100.0,
+        "blocks": 91.38709677419355,
+        "honest_blocks": 20.419354838709676,
+        "precision": 0.09784735812133072,
+        "net_before_drift": 216776.42766666663,
+        "net_after_drift": 105102.97650125
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 160076.9605574193,
+        "net_victims_only": 150253.98404129033,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 89.6774193548387,
+        "honest_blocks": 19.129032258064516,
+        "precision": 0.0996774193548387,
+        "net_before_drift": 217084.14089466666,
+        "net_after_drift": 106632.72899124998
+      }
+    },
+    "M1b + report history": {
+      "probability": {
+        "net": 129657.45327576772,
+        "net_victims_only": 107160.74525161291,
+        "reviews": 97.83870967741936,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6040224200461589,
+        "net_before_drift": 167535.0313437867,
+        "net_after_drift": 94147.223837
+      },
+      "value": {
+        "net": 144971.56725726454,
+        "net_victims_only": 128405.88763548387,
+        "reviews": 98.09677419354838,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.42551792173627095,
+        "net_before_drift": 196591.01618021334,
+        "net_after_drift": 96578.333892
+      },
+      "value + block": {
+        "net": 158113.3444612903,
+        "net_victims_only": 148688.46920967742,
+        "reviews": 99.06451612903226,
+        "max_reviews": 101.0,
+        "blocks": 90.54838709677419,
+        "honest_blocks": 19.612903225806452,
+        "precision": 0.090524259198958,
+        "net_before_drift": 217653.59291199996,
+        "net_after_drift": 102294.36153875
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 158571.853716129,
+        "net_victims_only": 148466.39265806446,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 89.12903225806451,
+        "honest_blocks": 18.451612903225808,
+        "precision": 0.09161290322580645,
+        "net_before_drift": 217820.90056,
+        "net_after_drift": 103025.8723
+      }
+    },
+    "M2 + graph features": {
+      "probability": {
+        "net": 134559.89002805165,
+        "net_victims_only": 115217.44692838709,
+        "reviews": 95.45161290322581,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.668131125380196,
+        "net_before_drift": 172655.9265984,
+        "net_after_drift": 98844.85574335
+      },
+      "value": {
+        "net": 149055.27065212902,
+        "net_victims_only": 135245.52563225807,
+        "reviews": 95.3225806451613,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5079526226734349,
+        "net_before_drift": 198817.70266480002,
+        "net_after_drift": 102402.99064025
+      },
+      "value + block": {
+        "net": 164838.39366632258,
+        "net_victims_only": 158437.13824645156,
+        "reviews": 96.0,
+        "max_reviews": 100.0,
+        "blocks": 76.35483870967742,
+        "honest_blocks": 7.161290322580645,
+        "precision": 0.1743951612903226,
+        "net_before_drift": 222810.13795599996,
+        "net_after_drift": 110489.88339475
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 164867.73371535479,
+        "net_victims_only": 158424.41749548388,
+        "reviews": 99.19354838709677,
+        "max_reviews": 100.0,
+        "blocks": 75.03225806451613,
+        "honest_blocks": 6.741935483870968,
+        "precision": 0.17983739837398374,
+        "net_before_drift": 222042.82335066664,
+        "net_after_drift": 111266.08718225
+      }
+    },
+    "M3 + GraphSAGE": {
+      "probability": {
+        "net": 127535.04389765159,
+        "net_victims_only": 111046.06611225808,
+        "reviews": 93.16129032258064,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.717797783933518,
+        "net_before_drift": 164963.82708512002,
+        "net_after_drift": 92445.5596594
+      },
+      "value": {
+        "net": 148174.41461019352,
+        "net_victims_only": 133362.74804193547,
+        "reviews": 92.70967741935483,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5692414752957551,
+        "net_before_drift": 201185.98586821332,
+        "net_after_drift": 98476.0665558
+      },
+      "value + block": {
+        "net": 163511.42807354836,
+        "net_victims_only": 155854.82709290317,
+        "reviews": 94.83870967741936,
+        "max_reviews": 101.0,
+        "blocks": 76.6774193548387,
+        "honest_blocks": 2.6129032258064515,
+        "precision": 0.18027210884353742,
+        "net_before_drift": 223761.789808,
+        "net_after_drift": 107026.71394749999
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 163390.70638322577,
+        "net_victims_only": 155657.0799987096,
+        "reviews": 97.19354838709677,
+        "max_reviews": 100.0,
+        "blocks": 75.25806451612904,
+        "honest_blocks": 2.129032258064516,
+        "precision": 0.18420179223365415,
+        "net_before_drift": 223838.67904666666,
+        "net_after_drift": 106720.73201125002
+      }
+    }
+  },
+  "14": {
+    "M1 Tabular": {
+      "probability": {
+        "net": 113037.20502338067,
+        "net_victims_only": 89701.18786064516,
+        "reviews": 98.90322580645162,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.604044357469015,
+        "net_before_drift": 149077.52172698668,
+        "net_after_drift": 79249.40811374999
+      },
+      "value": {
+        "net": 118873.00562025803,
+        "net_victims_only": 104078.74208064514,
+        "reviews": 97.96774193548387,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.42937108989134015,
+        "net_before_drift": 157317.80145386665,
+        "net_after_drift": 82831.00952625
+      },
+      "value + block": {
+        "net": 128868.39475870969,
+        "net_victims_only": 120460.40840516129,
+        "reviews": 98.87096774193549,
+        "max_reviews": 101.0,
+        "blocks": 58.41935483870968,
+        "honest_blocks": 12.870967741935484,
+        "precision": 0.14094616639477978,
+        "net_before_drift": 167747.7055466667,
+        "net_after_drift": 92419.040895
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 128459.50085032258,
+        "net_victims_only": 120104.52935096773,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 57.54838709677419,
+        "honest_blocks": 12.419354838709678,
+        "precision": 0.14258064516129032,
+        "net_before_drift": 167164.12286533334,
+        "net_after_drift": 92173.91771125
+      }
+    },
+    "M1b + report history": {
+      "probability": {
+        "net": 112170.75040410324,
+        "net_victims_only": 89241.9354883871,
+        "reviews": 99.03225806451613,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6039087947882736,
+        "net_before_drift": 144747.28162688002,
+        "net_after_drift": 81630.25238275001
+      },
+      "value": {
+        "net": 122175.19340572903,
+        "net_victims_only": 108115.12135741937,
+        "reviews": 98.25806451612904,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.42678923177938277,
+        "net_before_drift": 157852.66193823997,
+        "net_after_drift": 88727.5666565
+      },
+      "value + block": {
+        "net": 130319.84505354839,
+        "net_victims_only": 120499.11431806454,
+        "reviews": 98.93548387096774,
+        "max_reviews": 100.0,
+        "blocks": 60.064516129032256,
+        "honest_blocks": 12.064516129032258,
+        "precision": 0.13791979132702967,
+        "net_before_drift": 168400.448588,
+        "net_after_drift": 94619.27924
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 130126.56410774194,
+        "net_victims_only": 121022.63595290322,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 59.45161290322581,
+        "honest_blocks": 11.32258064516129,
+        "precision": 0.13483870967741934,
+        "net_before_drift": 168670.38781999997,
+        "net_after_drift": 93991.7293775
+      }
+    },
+    "M2 + graph features": {
+      "probability": {
+        "net": 116167.30600379355,
+        "net_victims_only": 97502.78091806451,
+        "reviews": 95.7741935483871,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6682384641293365,
+        "net_before_drift": 145419.22868282668,
+        "net_after_drift": 88743.62849219999
+      },
+      "value": {
+        "net": 126679.45955414194,
+        "net_victims_only": 114386.35368451614,
+        "reviews": 96.2258064516129,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5246396245390547,
+        "net_before_drift": 163410.99593184,
+        "net_after_drift": 92243.64420005001
+      },
+      "value + block": {
+        "net": 135248.33299741935,
+        "net_victims_only": 129638.65950064517,
+        "reviews": 97.03225806451613,
+        "max_reviews": 100.0,
+        "blocks": 58.03225806451613,
+        "honest_blocks": 6.225806451612903,
+        "precision": 0.18949468085106383,
+        "net_before_drift": 172620.97870133334,
+        "net_after_drift": 100211.47765000002
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 135659.3826883871,
+        "net_victims_only": 130837.61428580646,
+        "reviews": 99.74193548387096,
+        "max_reviews": 100.0,
+        "blocks": 56.96774193548387,
+        "honest_blocks": 5.870967741935484,
+        "precision": 0.18984476067270376,
+        "net_before_drift": 172557.202556,
+        "net_after_drift": 101067.6765625
+      }
+    },
+    "M3 + GraphSAGE": {
+      "probability": {
+        "net": 112031.83911476127,
+        "net_victims_only": 90380.94559548388,
+        "reviews": 91.03225806451613,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.7278525868178597,
+        "net_before_drift": 144124.1491278933,
+        "net_after_drift": 81945.29847745001
+      },
+      "value": {
+        "net": 123454.65626660643,
+        "net_victims_only": 107296.48005354838,
+        "reviews": 91.16129032258064,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6259731068648267,
+        "net_before_drift": 160253.6957434133,
+        "net_after_drift": 88955.5567571
+      },
+      "value + block": {
+        "net": 133146.20190774195,
+        "net_victims_only": 124503.69482129032,
+        "reviews": 83.74193548387096,
+        "max_reviews": 101.0,
+        "blocks": 53.29032258064516,
+        "honest_blocks": 2.6774193548387095,
+        "precision": 0.326271186440678,
+        "net_before_drift": 171338.97675786668,
+        "net_after_drift": 97340.47548575001
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 133413.7525779355,
+        "net_victims_only": 124982.10302129033,
+        "reviews": 86.19354838709677,
+        "max_reviews": 100.0,
+        "blocks": 52.483870967741936,
+        "honest_blocks": 2.0,
+        "precision": 0.32297904191616766,
+        "net_before_drift": 172055.6876109333,
+        "net_after_drift": 97186.9384845
+      }
+    }
+  },
+  "15": {
+    "M1 Tabular": {
+      "probability": {
+        "net": 119484.68890459357,
+        "net_victims_only": 96456.6259748387,
+        "reviews": 95.0,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5507640067911714,
+        "net_before_drift": 165210.13795616003,
+        "net_after_drift": 76617.08041875
+      },
+      "value": {
+        "net": 138761.0378928258,
+        "net_victims_only": 122017.39303419356,
+        "reviews": 95.38709677419355,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.39431856611430505,
+        "net_before_drift": 197955.75455850668,
+        "net_after_drift": 83265.99101874999
+      },
+      "value + block": {
+        "net": 154820.56201292906,
+        "net_victims_only": 143118.40856322576,
+        "reviews": 98.35483870967742,
+        "max_reviews": 101.0,
+        "blocks": 71.29032258064517,
+        "honest_blocks": 11.516129032258064,
+        "precision": 0.15578878320760906,
+        "net_before_drift": 219764.4193186667,
+        "net_after_drift": 93935.6957888
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 154792.80428389675,
+        "net_victims_only": 143076.14285999996,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 69.6774193548387,
+        "honest_blocks": 9.741935483870968,
+        "precision": 0.15193548387096775,
+        "net_before_drift": 219688.0549453334,
+        "net_after_drift": 93953.5067888
+      }
+    },
+    "M1b + report history": {
+      "probability": {
+        "net": 122958.71648952257,
+        "net_victims_only": 101010.09858645161,
+        "reviews": 95.2258064516129,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5525067750677507,
+        "net_before_drift": 166412.2042600533,
+        "net_after_drift": 82221.07170465
+      },
+      "value": {
+        "net": 141873.8707002839,
+        "net_victims_only": 126829.64463741936,
+        "reviews": 95.90322580645162,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.3975782038345106,
+        "net_before_drift": 200503.26638725336,
+        "net_after_drift": 86908.81224375
+      },
+      "value + block": {
+        "net": 157521.5940677419,
+        "net_victims_only": 146447.00217096775,
+        "reviews": 98.41935483870968,
+        "max_reviews": 100.0,
+        "blocks": 73.6774193548387,
+        "honest_blocks": 12.193548387096774,
+        "precision": 0.14847590953785644,
+        "net_before_drift": 222585.76200666666,
+        "net_after_drift": 96523.936625
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 158189.06236387094,
+        "net_victims_only": 147124.85333161292,
+        "reviews": 100.0,
+        "max_reviews": 100.0,
+        "blocks": 72.29032258064517,
+        "honest_blocks": 10.806451612903226,
+        "precision": 0.14451612903225808,
+        "net_before_drift": 222757.2719786667,
+        "net_after_drift": 97656.36585
+      }
+    },
+    "M2 + graph features": {
+      "probability": {
+        "net": 124045.49179499356,
+        "net_victims_only": 106682.45604129031,
+        "reviews": 88.48387096774194,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.6445497630331753,
+        "net_before_drift": 162875.45335557338,
+        "net_after_drift": 87642.40283195
+      },
+      "value": {
+        "net": 145442.00645509674,
+        "net_victims_only": 132868.61864193546,
+        "reviews": 87.74193548387096,
+        "max_reviews": 101.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5308823529411765,
+        "net_before_drift": 202022.80918165337,
+        "net_after_drift": 92397.50389895
+      },
+      "value + block": {
+        "net": 162170.75308387098,
+        "net_victims_only": 154016.12154838708,
+        "reviews": 89.29032258064517,
+        "max_reviews": 100.0,
+        "blocks": 62.193548387096776,
+        "honest_blocks": 4.032258064516129,
+        "precision": 0.27854046242774566,
+        "net_before_drift": 226802.04712533334,
+        "net_after_drift": 101578.91492000001
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 162518.7741619355,
+        "net_victims_only": 154368.1895116129,
+        "reviews": 91.3225806451613,
+        "max_reviews": 100.0,
+        "blocks": 61.096774193548384,
+        "honest_blocks": 3.193548387096774,
+        "precision": 0.278700105969622,
+        "net_before_drift": 227103.93060533333,
+        "net_after_drift": 101970.18999625
+      }
+    },
+    "M3 + GraphSAGE": {
+      "probability": {
+        "net": 120082.81447473548,
+        "net_victims_only": 103060.83086451612,
+        "reviews": 87.29032258064517,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.679970436067997,
+        "net_before_drift": 162485.99126832,
+        "net_after_drift": 80329.83623074999
+      },
+      "value": {
+        "net": 142502.66861060646,
+        "net_victims_only": 125406.40569612903,
+        "reviews": 86.03225806451613,
+        "max_reviews": 100.0,
+        "blocks": 0.0,
+        "honest_blocks": 0.0,
+        "precision": 0.5796775403074615,
+        "net_before_drift": 201791.41120741333,
+        "net_after_drift": 86919.47242610001
+      },
+      "value + block": {
+        "net": 157033.26561380643,
+        "net_victims_only": 148265.03735677418,
+        "reviews": 80.96774193548387,
+        "max_reviews": 100.0,
+        "blocks": 68.25806451612904,
+        "honest_blocks": 3.225806451612903,
+        "precision": 0.26733067729083665,
+        "net_before_drift": 223462.51184666663,
+        "net_after_drift": 94755.8472705
+      },
+      "value + block, best 100 in hindsight": {
+        "net": 157009.1244363871,
+        "net_victims_only": 148240.7442309677,
+        "reviews": 81.87096774193549,
+        "max_reviews": 100.0,
+        "blocks": 68.06451612903226,
+        "honest_blocks": 3.032258064516129,
+        "precision": 0.264381402679275,
+        "net_before_drift": 223429.13341333333,
+        "net_after_drift": 94740.3660205
+      }
+    }
+  }
+}

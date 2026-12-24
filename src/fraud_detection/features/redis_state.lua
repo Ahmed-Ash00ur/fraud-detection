@@ -9,7 +9,7 @@ local LATE = 10 * MINUTE -- how much older than the newest payment one may be an
 local EWMA_TAU = 30 * DAY
 
 local ready, seen, payer, sent, payer_inflow, payee_inflow, senders, payer_cashouts,
-  payee_cashouts, device_accounts, subnet_accounts = unpack(KEYS)
+  payee_cashouts, device_accounts, subnet_accounts, price = unpack(KEYS)
 local now_text, amount_text, spent_text, log_text, transaction, payer_id, payee_id, device, subnet,
   lat, lon, channel, fingerprint, remember = unpack(ARGV)
 local now = tonumber(now_text)
@@ -91,6 +91,7 @@ local answer = table.concat({
   int(in60), int(in24), int(insum),
   int(distinct(senders, HOUR)), int(distinct(senders, DAY)),
   int(total(payee_cashouts, DAY)),
+  redis.call('GET', price) or '-', -- kept with the answer, so that a retry is decided alike
 }, ' ')
 
 -- 2. Record.

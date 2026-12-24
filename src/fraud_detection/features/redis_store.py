@@ -25,6 +25,10 @@ SCRIPT = Path(__file__).with_name("redis_state.lua").read_text(encoding="utf-8")
 REMEMBER_S = 3600  # how long a repeated request is recognised
 
 
+def price_key(prefix: str) -> str:
+    return f"{prefix}review-price"
+
+
 def script_keys(prefix: str, event: PaymentEvent) -> list[str]:
     payer, payee = event.payer_account_id, event.payee_id
     return [
@@ -39,6 +43,7 @@ def script_keys(prefix: str, event: PaymentEvent) -> list[str]:
         f"{prefix}cashout:{payee}",
         f"{prefix}device:{event.device_id or ''}",
         f"{prefix}subnet:{event.ip_subnet_24 or ''}",
+        price_key(prefix),
     ]
 
 
@@ -92,6 +97,7 @@ def parse(answer: bytes) -> EntityState:
         payee_senders_1h=int(v[23]),
         payee_senders_24h=int(v[24]),
         payee_cashout_24h=int(v[25]),
+        review_price=None if v[26] == b"-" else float(v[26]),
     )
     set_baseline(state, float(v[7]), float(v[8]), float(v[9]), float(v[10]))
     return state

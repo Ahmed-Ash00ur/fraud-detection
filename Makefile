@@ -2,7 +2,7 @@
 EXTRA ?= gpu
 RUN = uv run --extra $(EXTRA)
 
-.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink replay load-test
+.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies
 SEED ?= 42
 SEEDS ?= 42 1 2 3 4
 
@@ -62,7 +62,12 @@ seeds:
 compare: seeds
 	$(RUN) python -m fraud_detection.models.compare --seeds $(SEEDS) --out reports
 
-# The live system, after `make up pipeline`. Run serve, worker and sink in separate terminals.
+# The review budget and the graph decision, on worlds used for nothing else.
+policies:
+	PY="$(RUN) python" bash scripts/run_seeds.sh 11 12 13 14 15
+	$(RUN) python -m fraud_detection.models.policies --seeds 11 12 13 14 15 --out reports
+
+# The live system, after `make up pipeline`. Run serve, worker, sink and budget in separate terminals.
 LIVE_DAY ?= 60
 TPS ?= 30
 
@@ -79,6 +84,9 @@ worker:
 
 sink:
 	$(RUN) python -m fraud_detection.stream.sink
+
+budget:
+	$(RUN) python -m fraud_detection.stream.budget_controller
 
 replay:
 	$(RUN) python -m fraud_detection.stream.replay send --from-day $(LIVE_DAY) --tps $(TPS)

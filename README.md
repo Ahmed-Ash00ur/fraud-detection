@@ -5,13 +5,14 @@ hard in practice: labels that arrive days late, fraudsters who change tactics, a
 can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design.
 
 **Status:** Phases 1 to 3 are complete: simulator, point-in-time features, baselines, graph features,
-GraphSAGE, checks on two public datasets, and live scoring over HTTP and Redpanda. Next: ranking alerts
-by expected loss and an analyst dashboard.
+GraphSAGE, checks on two public datasets, and live scoring over HTTP and Redpanda. Of Phase 4, the review
+budget and the choice of model are done. Next: the analyst dashboard and live feedback.
 
 ## Results so far
 
 **Does the payment graph help?** In our simulator yes, most of all after fraudsters change tactics. On two
-public datasets [we could not confirm it](#on-data-we-did-not-design).
+public datasets [we could not confirm it](#on-data-we-did-not-design). In money it saved 4.7% more, less than
+[the 5% we had asked for](#which-payments-should-an-analyst-see), so the live system runs without it.
 
 ### In the simulator
 
@@ -32,8 +33,8 @@ Brackets are 95% intervals of the paired difference to the tabular model.
 - **GraphSAGE trades victims for mules.** After the change of tactics it catches 79% of mule transfers
   instead of 65%, but 38% of scam payments instead of 59%. Mule transfers move money that was already
   stolen, so our savings figure does not count them, and it falls by 22,638 EGP a day compared with
-  graph features alone [12,313, 32,963]. Ranking alerts by expected loss instead of probability is the
-  next thing to try (Phase 4).
+  graph features alone [12,313, 32,963]. That is why alerts are now
+  [ranked by money](#which-payments-should-an-analyst-see).
 - **How it was tested:** the measure, the seeds and the windows were
   [written down first](PLAN.md) (section 0, items 16 and 17), design choices used two other worlds,
   and the models for the five were trained once. The savings comparison was not in that protocol; it
@@ -76,13 +77,41 @@ On IEEE-CIS both models also know each card's earlier fraud reports.
 Full tables: [phase2b_elliptic.md](reports/phase2b_elliptic.md) and
 [phase2b_ieee.md](reports/phase2b_ieee.md).
 
+### Which payments should an analyst see?
+
+An analyst team can look at 100 payments a day. The usual way is to send the 100 most suspicious ones. We
+send the ones where a review saves the most money, and block automatically where that is cheaper still.
+A live system cannot wait for the end of the day to pick its best 100, so a review has a price that moves
+during the day: it rises when the budget runs down too fast. It uses only past days.
+
+Net EGP saved a day by the tabular model, on five new worlds used for nothing else, days 60-90:
+
+| Policy | Net saved | Gain, 95% interval |
+| :--- | ---: | ---: |
+| Most suspicious first | 116,200 | |
+| Most money saved first | 131,251 | +15,050 [+7,151, +22,949] |
+| Most money saved first, with automatic blocking | 144,025 | +27,825 [+17,485, +38,164] |
+
+- **The live price costs almost nothing.** Picking the best 100 with hindsight would save 0.2% more. No day
+  went above 101 reviews.
+- **The graph model just missed.** Graph features save 6,828 EGP a day more [+1,850, +11,806], a real
+  gain of 4.7%. The rule written before the test asked for 5%, because a live graph service has a cost of
+  its own. So the tabular model stays. With GraphSAGE added, no gain is certain (+1,988 [-5,617, +9,593]).
+- **In favour of the graph:** it would also decline fewer honest payments, 6 a day instead of 16. That was not
+  part of the rule, so it did not count.
+- **Counting stolen money once.** The same stolen pound passes through six to ten mule transfers. The
+  evaluation follows it from account to account, so stopping it twice is not paid twice.
+
+The costs of reviewing, delaying and declining are [our assumptions](configs/decision_policy.yaml). Protocol:
+PLAN.md section 0, items 24 and 25. Full table: [phase4_policy.md](reports/phase4_policy.md).
+
 ### Live scoring
 
 500 payments a second for 60 seconds, three runs, with 30 days of history in Redis:
 
 | | p50 | p95 | p99 | Errors |
 | :--- | ---: | ---: | ---: | ---: |
-| Worst run | 1.1 ms | 2.4 ms | 4.0 ms | 0 of 90,000 in all runs |
+| Worst run | 1.1 ms | 2.9 ms | 4.3 ms | 0 of 90,000 in all runs |
 | Target, set beforehand | < 10 ms | < 25 ms | < 50 ms | 0 |
 
 Requests leave on a fixed schedule and the clock starts when each was due, so a stalled server cannot hide
@@ -98,8 +127,8 @@ its queue. Everything ran on one laptop, without a network in between ([details]
   which handles about 1,000 payments a second.
 - **No history, no guess.** If Redis loses its data, the API answers 503. Otherwise every customer would
   look new.
-- **Not solved here:** the live system serves the tabular model only, and sends about 300 payments a
-  day to review (development world, days 60-74), more than the budget of 100. Keeping to it is Phase 4.
+- **The budget holds live too.** Over four simulated days sent through the real services, reviews came to
+  104, 101, 100 and 99 a day. The first day had no history to set a price from and used a fixed one.
 
 ### How far to trust this
 
@@ -138,6 +167,7 @@ flowchart LR
     API --> D[["Redpanda<br/>decisions"]]
     W --> D
     D --> S["Sink<br/>adds SHAP reasons"] --> PG[("PostgreSQL")]
+    PG --> B["Budget controller"] -->|"price of a review"| R
 ```
 
 The API and the worker run the same code: features, LightGBM in ONNX Runtime, then approve, review or block
@@ -171,6 +201,7 @@ make pipeline       # simulate -> features -> realism -> train -> evaluate -> ex
 make hybrid         # graph features, GraphSAGE, the combined model and its ONNX export
 make compare        # the five-world comparison above, about 20 minutes on a laptop GPU
 make elliptic ieee  # the public datasets, once downloaded (see below)
+make policies       # five new worlds, the review budget and the graph decision, about 20 minutes
 ```
 
 The live system, after `make pipeline`:
@@ -181,7 +212,8 @@ make load-state     # 60 days of payments into Redis, about two minutes
 make serve          # scoring API on http://localhost:8000/docs
 make worker         # in a second terminal: scores payments from the stream
 make sink           # in a third: stores decisions in PostgreSQL
-make replay         # in a fourth: sends payments from day 60 on, 30 a second
+make budget         # in a fourth: keeps reviews near 100 a day
+make replay         # in a fifth: sends payments from day 60 on, 30 a second
 make load-test      # the latency table; first `make seeds SEEDS=101`
 ```
 

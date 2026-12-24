@@ -34,8 +34,8 @@ TOP_REASONS = 5
 COLUMNS = (
     "transaction_id", "event_ts", "channel", "payer_account_id", "payee_id", "payee_type",
     "amount", "payer_balance_before", "device_id", "ip_subnet_24", "mcc", "auth_method",
-    "decision", "fraud_probability", "raw_score", "expected_cost_egp", "model_version",
-    "reasons", "scored_at",
+    "decision", "fraud_probability", "raw_score", "expected_cost_egp", "review_value_egp",
+    "review_price_egp", "model_version", "reasons", "scored_at",
 )  # fmt: skip
 INSERT = (
     f"INSERT INTO decisions ({', '.join(COLUMNS)}) VALUES ({', '.join(['%s'] * len(COLUMNS))}) "
@@ -81,7 +81,8 @@ def rows_for(decisions: list[Decision], booster: lgb.Booster) -> list[tuple[obje
             p.transaction_id, time_of(p.event_ts_ms), p.channel, p.payer_account_id, p.payee_id,
             p.payee_type, p.amount, p.payer_balance_before, p.device_id, p.ip_subnet_24, p.mcc,
             p.auth_method, d.decision, d.fraud_probability, d.raw_score, d.expected_cost_egp,
-            d.model_version, reasons.get(p.transaction_id), time_of(d.scored_at_ms),
+            d.review_value_egp, d.review_price_egp, d.model_version,
+            reasons.get(p.transaction_id), time_of(d.scored_at_ms),
         )
         for d in decisions
         for p in (d.payment,)

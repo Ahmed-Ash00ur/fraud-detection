@@ -1,6 +1,7 @@
 # Business costs in EGP. These are assumptions for the simulation, not bank data.
 daily_alert_budget: 100        # PLAN.md §0.14
 fraud_fixed_cost: 100.0        # handling a confirmed fraud case
+fallback_review_price: 82.0    # used without a live price; gives 100 a day on seeds 101 and 102
 review_cost: 40.0              # analyst time per case
 review_friction_fixed: 10.0    # delaying a good customer
 review_friction_rate: 0.002

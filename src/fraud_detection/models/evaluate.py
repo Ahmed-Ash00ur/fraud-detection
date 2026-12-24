@@ -97,6 +97,40 @@ def money_saved(ts: TestSet, alert: NDArray[np.bool_], policy: DecisionPolicy) -
     return np.bincount(ts.day, weights=value, minlength=ts.days)
 
 
+def money_flow(frauds: pl.DataFrame, stopped: Floats) -> tuple[Floats, Floats]:
+    """Stolen EGP saved by each fraudulent payment, counted (once, for victims only).
+
+    `frauds` holds every payment of each theft in time order, and `stopped` the share of each that
+    is stopped. A victim's payment puts stolen money into an account. A mule transfer moves on
+    what is still there, so what was stopped earlier cannot be saved again.
+    """
+    once, victims = np.zeros(len(frauds)), np.zeros(len(frauds))
+    held: dict[tuple[int, str], float] = {}
+    columns = ("incident_id", "fraud_scenario", "payer_account_id", "payee_id", "amount")
+    for i, (incident, scenario, payer, payee, amount) in enumerate(frauds.select(columns).rows()):
+        if scenario == "MULE_HOP":
+            source = (incident, payer)
+            moved = min(amount, held.get(source, 0.0))
+            held[source] = held.get(source, 0.0) - moved
+        else:
+            moved = amount
+            victims[i] = amount * stopped[i]
+        once[i] = moved * stopped[i]
+        target = (incident, payee)
+        held[target] = held.get(target, 0.0) + moved * (1 - stopped[i])
+    return once, victims
+
+
+def fraud_savings(
+    frauds: pl.DataFrame, stopped: Floats, policy: DecisionPolicy
+) -> tuple[Floats, Floats]:
+    """`money_flow` plus the cost of handling each victim's case."""
+    once, victims = money_flow(frauds, stopped)
+    is_victim = frauds["fraud_scenario"].to_numpy() != "MULE_HOP"
+    handling = np.where(is_victim, policy.fraud_fixed_cost * stopped, 0.0)
+    return once + handling, victims + handling
+
+
 def interval(draws: Floats) -> list[float]:
     return [float(v) for v in np.nanpercentile(draws, [2.5, 97.5])]
 
@@ -180,6 +214,13 @@ def load_test_set(frame: pl.DataFrame, start_ms: int, first_day: int) -> TestSet
         .to_numpy(),
         incident=frame["incident_id"].fill_null(-1).to_numpy(),
     )
+
+
+def load_frauds(raw: Path) -> pl.DataFrame:
+    """Every fraudulent payment in time order, with its accounts."""
+    truth = pl.read_parquet(raw / "ground_truth_eval.parquet").filter("is_fraud_truth")
+    payments = pl.read_parquet(raw / "transactions.parquet")
+    return truth.join(payments, on="transaction_id").sort("event_ts_ms", "transaction_id")
 
 
 def load_truth_frame(
