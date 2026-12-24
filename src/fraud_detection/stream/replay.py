@@ -2,6 +2,9 @@
 
 `python -m fraud_detection.stream.replay load --until-day 60`        history into Redis
 `python -m fraud_detection.stream.replay send --from-day 60 --tps 30` payments into the topic
+
+While sending, it also plays the bank's complaints system: a fraud report reaches PostgreSQL before
+the first payment that was made after it.
 """
 
 from __future__ import annotations
@@ -9,18 +12,25 @@ from __future__ import annotations
 import argparse
 import asyncio
 import time
+from collections import deque
 
 import msgspec
 import polars as pl
+import psycopg
 from redis import Redis
 
 from fraud_detection.common.settings import Settings
 from fraud_detection.features.offline_replay import events_from
 from fraud_detection.features.redis_store import clear, load_history
 from fraud_detection.models.dataset import load_start_ms
+from fraud_detection.stream.schema import SCHEMA
 from fraud_detection.stream.topics import Topics, create_topics, new_producer
 
 DAY_MS = 86_400_000
+REPORT = b"""
+INSERT INTO fraud_reports (reported_at, transaction_id, typology, label_source)
+VALUES (to_timestamp(%s / 1000.0), %s, %s, %s) ON CONFLICT DO NOTHING"""
+Report = tuple[int, int, str, str]  # when, which payment, what, from whom
 
 
 def payments_between(settings: Settings, first_day: int, end_day: int | None) -> pl.DataFrame:
@@ -43,23 +53,40 @@ def load(settings: Settings, from_day: int, until_day: int | None) -> None:
     print(f"loaded {n} payments in {time.perf_counter() - started:.0f}s")
 
 
+def reports_until(settings: Settings, end_ms: int) -> list[Report]:
+    labels = pl.scan_parquet(settings.raw_dir / "fraud_labels.parquet")
+    labels = labels.filter(pl.col("is_fraud") & (pl.col("reported_at_ms") <= end_ms))
+    columns = ("reported_at_ms", "transaction_id", "fraud_typology", "label_source")
+    return labels.select(columns).sort("reported_at_ms", "transaction_id").collect().rows()
+
+
 async def send(settings: Settings, from_day: int, limit: int | None, tps: float) -> None:
     topics = Topics.named(settings)
     frame = payments_between(settings, from_day, None)
     frame = frame if limit is None else frame.head(limit)
     await create_topics(settings)
     producer = new_producer(settings)
+    db = await psycopg.AsyncConnection.connect(settings.database_url, autocommit=True)
+    await db.execute(SCHEMA.encode())
+    reports = deque(reports_until(settings, frame["event_ts_ms"].max()))  # type: ignore[arg-type]
     await producer.start()
     try:
         started = time.perf_counter()
         for i, payment in enumerate(events_from(frame)):
             if tps:
                 await asyncio.sleep(started + i / tps - time.perf_counter())
+            news = []
+            while reports and reports[0][0] <= payment.event_ts_ms:
+                news.append(reports.popleft())
+            if news:
+                async with db.cursor() as cursor:
+                    await cursor.executemany(REPORT, news)
             key = payment.payer_account_id.encode()
             await producer.send(topics.payments, msgspec.json.encode(payment), key=key)
         await producer.flush()
     finally:
         await producer.stop()
+        await db.close()
     print(f"sent {len(frame)} payments in {time.perf_counter() - started:.1f}s")
 
 

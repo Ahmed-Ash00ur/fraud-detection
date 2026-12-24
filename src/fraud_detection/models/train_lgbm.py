@@ -48,8 +48,14 @@ class Calibrator(msgspec.Struct, frozen=True):
     y: list[float]
 
     @classmethod
-    def fit(cls, scores: NDArray[np.float64], y: NDArray[np.int8]) -> Calibrator:
-        iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip").fit(scores, y)
+    def fit(
+        cls,
+        scores: NDArray[np.float64],
+        y: NDArray[np.int8],
+        weight: NDArray[np.float64] | None = None,
+    ) -> Calibrator:
+        iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip")
+        iso.fit(scores, y, sample_weight=weight)
         return cls(iso.X_thresholds_.tolist(), iso.y_thresholds_.tolist())
 
     def __call__(self, scores: NDArray[np.float64]) -> NDArray[np.float64]:

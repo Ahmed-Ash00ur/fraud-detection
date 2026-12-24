@@ -73,6 +73,7 @@ async def run(settings: Settings, scorer: Scorer, store: StateStore, stop: async
     producer = new_producer(settings)
     await consumer.start()
     await producer.start()
+    following = asyncio.create_task(scorer.follow(settings))
     try:
         while not stop.is_set():
             batch = await consumer.getmany(timeout_ms=200, max_records=300)
@@ -88,6 +89,7 @@ async def run(settings: Settings, scorer: Scorer, store: StateStore, stop: async
             await asyncio.gather(*sent)
             await consumer.commit()
     finally:
+        following.cancel()
         await producer.stop()
         await consumer.stop()
 

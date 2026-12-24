@@ -16,6 +16,7 @@ from onnxmltools import convert_lightgbm
 from onnxmltools.convert.common.data_types import FloatTensorType
 
 from fraud_detection.models.feature_sets import FEATURE_SETS, load_features
+from fraud_detection.models.registry import Registry
 from fraud_detection.models.train_lgbm import Model
 
 MAX_DIFFERENCE = 1e-5
@@ -23,7 +24,8 @@ MAX_DIFFERENCE = 1e-5
 
 def convert(booster: lgb.Booster) -> bytes:
     inputs = [("features", FloatTensorType([None, booster.num_feature()]))]
-    onnx = convert_lightgbm(booster, initial_types=inputs, zipmap=False)
+    # Without a name the converter makes up a random one, and one model would get many versions.
+    onnx = convert_lightgbm(booster, name="fraud", initial_types=inputs, zipmap=False)
     data: bytes = onnx.SerializeToString()
     return data
 
@@ -62,6 +64,7 @@ def main() -> None:
     if difference > MAX_DIFFERENCE:
         raise SystemExit(f"ONNX differs from LightGBM by {difference:.1e}")
     (directory / "model.onnx").write_bytes(model)
+    Registry(directory).reset()
     size = len(model) / 1e6
     print(f"{directory}/model.onnx: {size:.1f} MB, largest difference {difference:.1e}", end=" ")
     print(f"over {len(x)} payments")

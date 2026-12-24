@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import msgspec
 import numpy as np
@@ -31,6 +31,7 @@ from fraud_detection.models.train_lgbm import Model
 
 Floats = NDArray[np.float64]
 Bools = NDArray[np.bool_]
+Days = NDArray[np.int64]
 Rank = Literal["probability", "value"]
 CONFIRMATION = (60, 90)
 DRIFT_DAY = 75
@@ -84,6 +85,17 @@ class Outcome(msgspec.Struct, frozen=True):
     net_after_drift: float
 
 
+class Daily(msgspec.Struct, frozen=True):
+    """One number per day."""
+
+    net: Floats  # each stolen pound counted once
+    victims: Floats  # net without credit for stopped mule transfers
+    reviews: Floats
+    blocks: Floats
+    honest_blocks: Floats
+    caught_reviews: Floats
+
+
 type World = dict[str, dict[str, Outcome]]  # by model, then by policy
 
 
@@ -116,7 +128,8 @@ def choose(p: Payments, policy: DecisionPolicy, variant: Variant) -> Actions:
     return Actions(review, block if variant.block else np.zeros_like(block))
 
 
-def outcome(p: Payments, actions: Actions, frauds: pl.DataFrame, policy: DecisionPolicy) -> Outcome:
+def daily(p: Payments, actions: Actions, frauds: pl.DataFrame, policy: DecisionPolicy) -> Daily:
+    """The result of every day, judged by the full truth."""
     tested = p.day >= 0
     days = int(p.day.max()) + 1
     share = actions.review * policy.analyst_catch_rate + actions.block * 1.0
@@ -135,22 +148,36 @@ def outcome(p: Payments, actions: Actions, frauds: pl.DataFrame, policy: Decisio
     honest_block = policy.block_friction_fixed + policy.block_friction_rate * p.amount
     cost = cost + ~fraud * (actions.review * honest_review + actions.block * honest_block)
 
-    def per_day(saved: Floats) -> Floats:
-        gain = np.bincount(p.day[position[inside]], weights=saved[inside], minlength=days)
-        return gain - np.bincount(p.day[tested], weights=cost[tested], minlength=days)
+    def per_day(values: NDArray[Any]) -> Floats:
+        return np.bincount(p.day[tested], weights=values[tested], minlength=days)
 
-    net = per_day(once)
-    reviews = np.bincount(p.day[tested], weights=actions.review[tested], minlength=days)
+    def less_costs(saved: Floats) -> Floats:
+        gain = np.bincount(p.day[position[inside]], weights=saved[inside], minlength=days)
+        return gain - per_day(cost)
+
+    return Daily(
+        net=less_costs(once),
+        victims=less_costs(victims),
+        reviews=per_day(actions.review),
+        blocks=per_day(actions.block),
+        honest_blocks=per_day(actions.block & ~fraud),
+        caught_reviews=per_day(actions.review & fraud),
+    )
+
+
+def outcome(p: Payments, actions: Actions, frauds: pl.DataFrame, policy: DecisionPolicy) -> Outcome:
+    d = daily(p, actions, frauds, policy)
+    net, days = d.net, len(d.net)
     split = DRIFT_DAY - CONFIRMATION[0]
     long = days > split
     return Outcome(
         net=float(net.mean()),
-        net_victims_only=float(per_day(victims).mean()),
-        reviews=float(reviews.mean()),
-        max_reviews=float(reviews.max()),
-        blocks=float(actions.block.sum()) / days,
-        honest_blocks=float((actions.block & ~fraud).sum()) / days,
-        precision=float((actions.review & fraud).sum()) / max(int(actions.review.sum()), 1),
+        net_victims_only=float(d.victims.mean()),
+        reviews=float(d.reviews.mean()),
+        max_reviews=float(d.reviews.max()),
+        blocks=float(d.blocks.mean()),
+        honest_blocks=float(d.honest_blocks.mean()),
+        precision=float(d.caught_reviews.sum() / max(d.reviews.sum(), 1.0)),
         net_before_drift=float(net[:split].mean()) if long else float("nan"),
         net_after_drift=float(net[split:].mean()) if long else float("nan"),
     )

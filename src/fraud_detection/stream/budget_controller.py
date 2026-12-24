@@ -29,15 +29,25 @@ log = logging.getLogger(__name__)
 NO_MORE_REVIEWS = 1e12  # JSON has no infinity
 PRICE_LIFETIME_S = 120
 NEWEST = b"""
-SELECT (extract(epoch FROM event_ts) * 1000)::bigint
+SELECT (extract(epoch FROM event_ts) * 1000)::bigint, model_version
 FROM decisions ORDER BY event_ts DESC LIMIT 1"""
 USED = b"""
 SELECT count(*) FROM decisions
 WHERE decision = 'REVIEW' AND event_ts >= to_timestamp(%s / 1000.0)"""
+# After a switch of models, the values that the old one gave say little about the new one. The
+# retrainer has scored those payments again; everything newer is taken as it was decided.
 PAST = b"""
-SELECT (extract(epoch FROM event_ts) * 1000)::bigint, review_value_egp FROM decisions
-WHERE review_value_egp > 0
-  AND event_ts >= to_timestamp(%s / 1000.0) AND event_ts < to_timestamp(%s / 1000.0)"""
+WITH again AS (SELECT event_ts, review_value_egp FROM rescored WHERE model_version = %(model)s),
+     past AS (
+         SELECT * FROM again
+         UNION ALL
+         SELECT event_ts, review_value_egp FROM decisions
+         WHERE review_value_egp > 0
+           AND event_ts > coalesce((SELECT max(event_ts) FROM again), '-infinity')
+     )
+SELECT (extract(epoch FROM event_ts) * 1000)::bigint, review_value_egp FROM past
+WHERE event_ts >= to_timestamp(%(since)s / 1000.0)
+  AND event_ts < to_timestamp(%(until)s / 1000.0)"""
 
 
 async def current_price(db: psycopg.AsyncConnection, policy: DecisionPolicy) -> float | None:
@@ -52,7 +62,7 @@ async def current_price(db: psycopg.AsyncConnection, policy: DecisionPolicy) -> 
     remaining = policy.daily_alert_budget - used[0]
     if remaining <= 0:
         return NO_MORE_REVIEWS
-    week = (midnight - LOOKBACK_DAYS * DAY, midnight)
+    week = {"model": newest[1], "since": midnight - LOOKBACK_DAYS * DAY, "until": midnight}
     rows = await (await db.execute(PAST, week)).fetchall()
     if not rows:
         return None

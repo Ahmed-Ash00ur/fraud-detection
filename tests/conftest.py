@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,18 @@ from fraud_detection.simulator.config import SimulatorConfig
 from fraud_detection.simulator.runner import simulate
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+SMALL_MODEL = ModelConfig(
+    seed=1,
+    train=Window(3, 18, 25),
+    early_stop=Window(19, 23, 30),
+    calibrate=Window(24, 29, 36),
+    lightgbm={"learning_rate": 0.1, "num_leaves": 15, "min_data_in_leaf": 20},
+    num_boost_round=60,
+    early_stopping_rounds=20,
+    num_threads=2,
+)
 
 
 def small_config(seed: int = 7) -> SimulatorConfig:
@@ -58,6 +71,7 @@ def world(tmp_path_factory: pytest.TempPathFactory) -> World:
     raw = tmp_path_factory.mktemp("raw")
     for name, frame in tables.items():
         frame.write_parquet(raw / f"{name}.parquet")
+    (raw / "manifest.json").write_text(json.dumps({"start_ms": cfg.start_ms}))
     processor = FeatureProcessor(load_reference(raw))
     tx = tables["transactions"]
     features = replay(events_from(tx), processor, InMemoryBackend(), len(tx))
@@ -74,16 +88,7 @@ def model_dir(world: World, tmp_path_factory: pytest.TempPathFactory) -> Path:
         ],
         how="horizontal",
     )
-    cfg = ModelConfig(
-        seed=1,
-        train=Window(3, 18, 25),
-        early_stop=Window(19, 23, 30),
-        calibrate=Window(24, 29, 36),
-        lightgbm={"learning_rate": 0.1, "num_leaves": 15, "min_data_in_leaf": 20},
-        num_boost_round=60,
-        early_stopping_rounds=20,
-        num_threads=2,
-    )
+    cfg = SMALL_MODEL
     labels, start = world.tables["fraud_labels"], world.cfg.start_ms
     fitted = train(
         cfg,
@@ -92,6 +97,8 @@ def model_dir(world: World, tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory: Path = tmp_path_factory.mktemp("registry")
     fitted.save(directory)
     (directory / "model.onnx").write_bytes(convert(fitted.booster))
+    trees = {"trees": fitted.booster.best_iteration}
+    (directory / "metadata.json").write_text(json.dumps(trees))
     return directory
 
 

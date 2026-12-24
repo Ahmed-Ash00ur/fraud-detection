@@ -307,6 +307,111 @@
     - *Limits:* no login and no roles. A freeze stays until its verdict is changed. A held payment is only
       marked; sending or returning the money would be the job of the payment system.
 
+29. **Protocol for drift detection and retraining.** Written before any drift signal was computed and before
+    any model was retrained. Where it disagrees with Phase 5 in the body, this item wins.
+    - *Question:* how much of the money lost to the tactic change on day 75 does automatic retraining win
+      back, if it may use only what was known on each evening?
+    - *Clock:* everything is decided at the end of a day T with labels reported by then. A new model serves
+      from the start of the next day, and past scores needed for the review price are recomputed with it.
+      The first model is the one served today, live from day 60.
+    - *Signals to compare:* (a) PSI of the day's scores and of the 15 features with the largest gain,
+      against days 53-59, with the limits of the body (score above 0.20 on 3 days in a row, or 3 features
+      above 0.25); (b) the same for scores in the top 1% only, because fraud is about 0.5% of payments and
+      may not move the whole distribution; (c) the share of reported frauds that the live system had
+      reviewed or blocked, over the payments of the last 3 or 7 days, alarm at a relative drop of more
+      than 10, 20 or 30% on 1 or 2 evenings in a row. The reference for (c) is days 53-59 read at the
+      same age, so that the label delay is equal on both sides.
+      Chosen: no false alarm on days 60-74 of either development world, then the shortest delay after
+      day 75, then the simplest.
+    - *Training recipes to compare*, all with the settings and number of trees of the first model, from day
+      15 on: (a) *matured*, payments older than 7 days only; (b) *buffer*, all payments but unreported ones
+      younger than 48 hours are left out; (c) *early frauds*, as (a) plus every fraud already reported from
+      the last 7 days; (d) *delay-corrected*, all payments, where a fraud reported after only a few days
+      stands for the similar ones not reported yet (weight 1 / share of reports that arrive by that age,
+      measured on older labels). Also with recent days weighted more. The calibration curve comes from
+      three-fold cross-fitting over blocks of days.
+    - *Champion against Challenger:* the Challenger is trained without the last h days (h = 3 or 5) and both
+      models decide those days. Reported thefts count as saved when stopped, every unreported payment counts
+      as honest, and mule transfers earn nothing. The Challenger wins if it saves more money and does not
+      block more than twice as many payments. The recipe is then trained once more with all days and goes
+      live. This does not wait for matured labels, as the body asks: both models are judged by the same
+      incomplete labels, and seven days of waiting would be half of the test period. Alternative to
+      compare: two days of shadow scoring instead of the held-back days.
+    - *Repeats:* while the alarm is on, a new attempt every 1, 2 or 3 days.
+    - *Development* on seeds 101 and 102, days 60-90, by net EGP a day on days 75-90 against the full
+      truth. Up to now these seeds were only used up to day 59. Differences below 1% go to the simpler or
+      safer option.
+    - *Test:* ten new worlds, seeds 21-30, simulated only after the choices are written down, scored once.
+      Any rerun is disclosed. Arms: the first model for ever; retraining on alarm; retraining every 7 days
+      without looking at any signal, same recipe and same contest.
+    - *Primary measure:* net EGP a day on days 75-90 (each pound once), retraining on alarm minus the first
+      model, paired over worlds with a 95% t-interval. The days before the alarm count too. Secondary: days
+      83-90, days 60-74, victims' money only, honest payments blocked, recall at 100 a day.
+    - *Retraining is kept switched on if* (1) the interval of the primary gain is above zero, (2) the mean
+      gain is at least 5% of what the first model saves on those days, (3) days 60-74 do not lose more than
+      1% on average, and (4) victims' money alone does not fall. Otherwise the alarm only informs people.
+    - *Also reported:* false alarms before day 75, days until the alarm, attempts, rejected Challengers, and
+      alarm against weekly schedule. If the schedule does as well, that is said plainly.
+    - *Live part, accepted when* a replay over day 75 raises the alarm by itself, a retrained model is
+      promoted without a restart, no request fails during the switch, every decision names the model that
+      made it, a rejected Challenger changes nothing, and the previous model can be put back.
+    - *Limits known now:* one kind of drift, designed by us and also used to choose the settings. Labels do
+      not depend on the decisions, although in reality a blocked payment is never proven to be fraud. The
+      verdicts of analysts are not used as extra labels, so real reports would arrive sooner.
+
+30. **Choices for drift and retraining, fixed on seeds 101 and 102 before seeds 21-30 were simulated.** Net
+    EGP a day on days 75-90, mean of the two worlds; the first model saves 101,439.
+    - *Alarm:* less than 70% of the usual share of reported frauds was stopped over the last 3 days, on one
+      evening. It rang on day 77 in both worlds and never before day 75, but narrowly: the largest earlier
+      drop was 29%.
+    - *The signals of the body do not work here.* PSI of the scores never passed 0.03, before or after the
+      drift. PSI of the features was above 0.25 from day 60 on, because customer histories get longer. In the
+      top 1% of scores it jumped between 0.04 and 7 before the drift. They are shown to people at most.
+    - *Recipe:* delay-corrected, 117,441. Leaving out the last 48 hours gave 116,031, matured payments only
+      113,106, early frauds without their honest neighbours 104,836. A weight of 3 on the last week helped
+      none of them clearly.
+    - *Contest:* 5 held-back days (118,289) against 3 (117,441) is a difference below 1%; five days are the
+      safer proof and need fewer trainings. Two days of shadow scoring gave 114,701 at best. The interval
+      between contests made no difference with five days; it is 3 days.
+    - *Added rule:* no contest until the Champion is more than 5 days old. Before that, it would be judged on
+      days it learned from, or meet a Challenger that knows no more than itself.
+    - *What the contest cannot show:* on day 77 the Challenger has learned until day 72, so it wins without
+      having seen the new tactics. The contest protects against a bad recipe; it does not prove that the
+      model knows the new fraud. It did refuse all 14 Challengers of the worst recipe.
+    - *How much is possible at all:* a model trained on the other world with all its reports, so one that
+      knows the new tactics from day 75 on, saves 128,094. The chosen rules win back 63% of that gain here.
+
+31. **Result of items 29 and 30: retraining stays switched on** (`reports/phase5_retraining.md`; ten new worlds,
+    scored once, no rerun).
+    - *Primary measure:* +11,167 EGP a day on days 75-90 [+3,290, +19,043], 12.7% of what the first model
+      saves. All four conditions hold. Nine of ten worlds gain. On days 83-90 it is +16,773 [+7,785, +25,760].
+      World 23 alone gained 55%; without it, the mean gain is 9.4%.
+      Development had promised more (+16.6%), as tuned settings usually do.
+    - *The alarm is not better than a calendar.* Retraining every 7 days gives +9,984 [+4,568, +15,400]; the
+      difference between the two is +1,183 [-4,069, +6,435]. Both need about four contests per world.
+    - *False alarms:* 20 of 150 evenings before day 75, in six of ten worlds, against none in development. The
+      margin of one point there was luck. They cost no money: seven of the eight contests they caused
+      were won, because a newer model is a little better anyway, and days 60-74 changed by +0.1%.
+    - *Speed:* the first alarm after the drift came on day 75, 76 or 77 in every world. On the
+      evening of day 75 the change was only hours old, so those two may be false alarms with good timing.
+    - *A rule to test next, not to change now:* world 24 lost 2.3%. There the Challenger saved more money in
+      three contests and was refused each time for blocking more than twice as many payments.
+    - *Live:* a replay of world 42 over the drift raised the alarm on the evening of day 77. Training, contest
+      and switch took 27 s. 24,671 requests at 100 a second went through it without an error, and every
+      decision names its model. The amounts of the contest are those of the backtest to the last digit.
+      `tests/test_retraining.py` checks that equality, a refused Challenger, the rollback and a crash
+      between the log and the switch.
+    - *Latency again,* because every decision now carries its features: worst run p50 1.2, p95 3.0, p99 4.7 ms
+      (before: 1.3, 2.5, 3.5), no errors in 90,000 requests.
+    - *Changed from the body:* no `/v1/reload`. With several processes such a call reaches only one, so each
+      looks once a second at which model is live. After a rollback by a person nothing switches by itself
+      until `make resume`.
+    - *Found by the trial:* one payment with a wrong clock closed 15 days that had not happened yet. A day now
+      needs 20 later payments to be over. The budget controller still trusts the newest payment.
+    - *Limits:* the first days after a change stay expensive, because the fraud must be reported first. In
+      reality blocked payments never get a label; here they do. The live system learns from reports and
+      confirmed cases, the backtest from reports only.
+
 ---
 
 ## 1. Opinionated Tech Stack

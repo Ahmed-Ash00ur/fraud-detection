@@ -29,9 +29,9 @@ INSERT = """
 INSERT INTO decisions (transaction_id, event_ts, channel, payer_account_id, payee_id, payee_type,
     amount, payer_balance_before, device_id, mcc, auth_method, decision, fraud_probability,
     raw_score, expected_cost_egp, review_value_egp, review_price_egp, model_version, reasons,
-    features, scored_at)
+    features, feature_values, scored_at)
 VALUES (%s, %s, %s, %s, %s, %s, %s, 5000, %s, '4829', 'PIN', %s, 0.3, 0.3, 0, %s, 80, 'm', %s, %s,
-    now())"""
+    '{}', now())"""
 
 
 @pytest.fixture

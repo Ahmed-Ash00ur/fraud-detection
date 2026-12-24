@@ -24,6 +24,7 @@ from fraud_detection.features.offline_replay import events_from
 from fraud_detection.features.redis_store import RedisStore, load_history, price_key
 from fraud_detection.features.state_backend import DAY, HOUR, EntityState
 from fraud_detection.features.state_store import LocalStore, StateUnavailable
+from fraud_detection.models.registry import Registry
 from fraud_detection.models.train_lgbm import Model
 from fraud_detection.serving.app import create_app
 from fraud_detection.serving.scorer import Decision, Scorer
@@ -66,7 +67,7 @@ def test_payments_flow_from_topic_to_database(world: World, live: Settings) -> N
     tx = world.tables["transactions"].head(3000)
     history, recent = list(events_from(tx))[:2700], list(events_from(tx))[2700:]
     load_history(Redis.from_url(live.redis_url), live.redis_prefix, history)
-    scorer, booster = Scorer.load(live), Model.load(live.model_dir).booster
+    scorer, explainer = Scorer.load(live), sink.Explainer(Registry(live.model_dir))
     bodies = [msgspec.json.encode(p) for p in recent]
     wrong_channel = msgspec.structs.replace(recent[0], transaction_id=1, channel="BITCOIN")
     changed = msgspec.structs.replace(recent[0], amount=recent[0].amount + 1)
@@ -82,7 +83,7 @@ def test_payments_flow_from_topic_to_database(world: World, live: Settings) -> N
         stop = asyncio.Event()
         tasks = [
             asyncio.create_task(worker.run(live, scorer, store, stop)),
-            asyncio.create_task(sink.run(live, booster, stop)),
+            asyncio.create_task(sink.run(live, explainer, stop)),
         ]
         try:
             await until(lambda: count(live) == len(recent), tasks)
@@ -154,10 +155,10 @@ INSERT_DECISION = b"""
 INSERT INTO decisions (
     transaction_id, event_ts, channel, payer_account_id, payee_id, payee_type, amount,
     payer_balance_before, mcc, auth_method, decision, fraud_probability, raw_score,
-    expected_cost_egp, review_value_egp, review_price_egp, model_version, scored_at
+    expected_cost_egp, review_value_egp, review_price_egp, model_version, feature_values, scored_at
 ) VALUES (
     %s, to_timestamp(%s / 1000.0), 'P2P_INSTANT', 'A', 'B', 'ACCOUNT', 1, 1,
-    '4829', 'PIN', %s, 0, 0, 0, %s, 0, 'm', now()
+    '4829', 'PIN', %s, 0, 0, 0, %s, 0, 'm', '{}', now()
 )"""
 
 
@@ -216,3 +217,15 @@ def test_the_price_reaches_the_decision(world: World, live: Settings) -> None:
 
     fallback = load_yaml(live.policy, DecisionPolicy).fallback_review_price
     assert [d.review_price_egp for d in asyncio.run(go())] == [fallback, 123.456, 123.456, 999.0]
+
+
+def test_an_older_database_is_upgraded_without_losing_rows(live: Settings) -> None:
+    with psycopg.connect(live.database_url, autocommit=True) as db:
+        db.execute(SCHEMA.encode())
+        db.execute(b"ALTER TABLE decisions DROP COLUMN feature_values")
+        db.execute(INSERT_DECISION.replace(b"feature_values, ", b"").replace(b"'{}', ", b""),
+                   (1, 0, "APPROVE", 0))  # fmt: skip
+        db.execute(SCHEMA.encode())
+        db.execute(SCHEMA.encode())  # every program runs it at its start
+        rows = db.execute(b"SELECT transaction_id, feature_values FROM decisions").fetchall()
+    assert rows == [(1, None)]

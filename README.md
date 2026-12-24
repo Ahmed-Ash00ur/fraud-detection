@@ -6,7 +6,8 @@ can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design
 
 **Status:** Phases 1 to 4 are complete: simulator, point-in-time features, baselines, graph features,
 GraphSAGE, checks on two public datasets, live scoring over HTTP and Redpanda, the review budget, the
-analyst dashboard and live feedback. Next: monitoring and retraining.
+analyst dashboard and live feedback. From Phase 5, drift detection and automatic retraining are done. Next:
+metrics in Grafana and a one-command demo.
 
 ![The analyst dashboard: a queue, one open case with its reasons, and the payments around it](docs/dashboard.jpg)
 
@@ -107,13 +108,49 @@ Net EGP saved a day by the tabular model, on five new worlds used for nothing el
 The costs of reviewing, delaying and declining are [our assumptions](configs/decision_policy.yaml). Protocol:
 PLAN.md section 0, items 24 and 25. Full table: [phase4_policy.md](reports/phase4_policy.md).
 
+### When fraudsters change tactics
+
+On day 75 account thieves, card testers and mules change their methods, and the model loses over half of what it
+saved. Every evening the system compares how many of the lately reported frauds it had stopped with what is
+usual. When that falls by 30%, it trains a **Challenger**. The Challenger has to save more money than the
+live model, the **Champion**, on five days it has not seen; only then does it go live.
+
+Net EGP saved a day after the change (days 75-90), on ten new worlds scored once:
+
+| | Net saved | Gain, 95% interval |
+| :--- | ---: | ---: |
+| Never retrained | 87,592 | |
+| Retrained on alarm | 98,759 | +11,167 [+3,290, +19,043] |
+| Retrained every 7 days | 97,576 | +9,984 [+4,568, +15,400] |
+
+- **Retraining helps, but it does not undo the damage.** Before the change the system saved 203,670 a day.
+  The new frauds are harder in themselves, and nobody can learn from them before they are reported.
+- **One world stands out.** Nine of ten gained and one lost 2.3%. World 23 alone gained 55%; without it, the mean
+  gain is 9.4% instead of 12.7%.
+- **The alarm is no better than a calendar.** The difference is +1,183 [-4,069, +6,435]. The alarm also rang
+  without a reason on 20 of 150 evenings, although it never did in development. That cost no money,
+  because a Challenger still has to win.
+- **The usual drift alarm saw nothing.** PSI of the scores, the standard measure, stayed under 0.03 in
+  development when 0.2 counts as drift: fraud is half a percent of payments, too little to move the
+  whole distribution. PSI of the features rang all the time, because customer histories grow.
+- **Late reports are corrected, not waited for.** A fraud reported after two days stands for the similar ones
+  whose report is still on its way. In development this beat waiting a week for the labels, and beat adding
+  early reports without a correction by far.
+- **The contest matters.** It refused all 14 Challengers of the worst recipe, which would have blocked 3
+  to 14 times as many payments.
+- **Switching without a restart.** In a live replay over day 75, training, contest and switch took 27 s, and
+  24,671 requests went through it without an error. One command puts the previous model back.
+
+There is only one kind of drift here, and we designed it. Protocol, choices and result: PLAN.md section 0,
+items 29 to 31. Full table: [phase5_retraining.md](reports/phase5_retraining.md).
+
 ### Live scoring
 
 500 payments a second for 60 seconds, three runs, with 30 days of history in Redis:
 
 | | p50 | p95 | p99 | Errors |
 | :--- | ---: | ---: | ---: | ---: |
-| Worst run | 1.3 ms | 2.5 ms | 3.5 ms | 0 of 90,000 in all runs |
+| Worst run | 1.2 ms | 3.0 ms | 4.7 ms | 0 of 90,000 in all runs |
 | Target, set beforehand | < 10 ms | < 25 ms | < 50 ms | 0 |
 
 Requests leave on a fixed schedule and the clock starts when each was due, so a stalled server cannot hide
@@ -193,6 +230,8 @@ flowchart LR
     W --> D
     D --> S["Sink<br/>adds SHAP reasons"] --> PG[("PostgreSQL")]
     PG --> B["Budget controller"] -->|"price of a review"| R
+    PG --> T["Retrainer<br/>alarm, contest"] --> REG[("Model registry")]
+    REG -->|"live model"| API & W
     PG <--> RA["Analyst API"] <--> UI["Dashboard<br/>Streamlit"]
     PG --> F["Feedback worker"] -->|"frozen accounts and devices"| R
     F --> L[["Redpanda<br/>labels"]]
@@ -230,6 +269,7 @@ make hybrid         # graph features, GraphSAGE, the combined model and its ONNX
 make compare        # the five-world comparison above, about 20 minutes on a laptop GPU
 make elliptic ieee  # the public datasets, once downloaded (see below)
 make policies       # five new worlds, the review budget and the graph decision, about 20 minutes
+make retraining     # ten new worlds, retraining after the change of tactics, about 45 minutes
 ```
 
 The live system, after `make pipeline`:
@@ -240,6 +280,9 @@ make load-state     # 60 days of payments into Redis, about two minutes
 make live           # everything: scoring API on http://localhost:8000/docs, workers and the
                     # dashboard on http://localhost:8501
 make replay         # in a second terminal: sends payments from day 60 on, 30 a second
+                    # to see a retraining: `make load-state LIVE_DAY=73`, `make live` and
+                    # `make replay LIVE_DAY=73 TPS=800`; the alarm comes after about two minutes
+make rollback       # the model before this one goes live again and stays until `make resume`
 make load-test      # the latency table; first `make seeds SEEDS=101`
 ```
 

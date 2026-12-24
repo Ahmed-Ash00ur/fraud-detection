@@ -7,6 +7,7 @@ State lives in Redis, so any number of processes can serve the same customers.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -49,12 +50,22 @@ class Publisher(Protocol):
     async def stop(self) -> None: ...
 
 
-def create_app(scorer: Scorer, store: StateStore, publisher: Publisher | None = None) -> FastAPI:
+def create_app(
+    scorer: Scorer,
+    store: StateStore,
+    publisher: Publisher | None = None,
+    follow: Settings | None = None,
+) -> FastAPI:
+    """With `follow`, a model that goes live in the registry is used without a restart."""
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if publisher is not None:
             await publisher.start()
+        following = asyncio.create_task(scorer.follow(follow)) if follow is not None else None
         yield
+        if following is not None:
+            following.cancel()
         if publisher is not None:
             await publisher.stop()
         if isinstance(store, RedisStore):
@@ -106,4 +117,5 @@ def create_default_app() -> FastAPI:
         Scorer.load(settings),
         RedisStore.connect(settings.redis_url, settings.redis_prefix),
         DecisionPublisher(settings),
+        follow=settings,
     )

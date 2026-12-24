@@ -16,8 +16,11 @@ class Settings(msgspec.Struct, frozen=True):
     database_url: str = "postgresql://fraud:fraud_dev_only@localhost:5432/fraud"
     price_every_s: float = 5.0  # how often the review price is refreshed
     feedback_every_s: float = 0.25  # how often new verdicts are looked for
+    model_every_s: float = 1.0  # how often running programs ask the registry which model is live
+    retrain_every_s: float = 2.0  # how often the retrainer looks for a finished day
     review_api_url: str = "http://localhost:8001"
     raw_dir: Path = Path("data/raw")
+    processed_dir: Path = Path("data/processed")
     model_dir: Path = Path("data/registry/tabular")
     policy: Path = Path("configs/decision_policy.yaml")
 

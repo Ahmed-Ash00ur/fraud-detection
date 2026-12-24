@@ -1,0 +1,9 @@
+# When to retrain and what the new model has to prove. Chosen in PLAN.md §0.30.
+recipe:
+  labels: delay-corrected  # a fraud reported early stands for those whose report is still on its way
+  recent_weight: 1.0
+window: 3      # days of payments in the share of stopped frauds
+drop: 0.3      # alarm when that share fell by more than this part of its usual value
+held_back: 5   # days on which Champion and Challenger compete
+retry: 3       # days from one contest to the next
+threads: 6

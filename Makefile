@@ -2,7 +2,7 @@
 EXTRA ?= gpu
 RUN = uv run --extra $(EXTRA)
 
-.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies feedback review dashboard live
+.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies feedback review dashboard live retraining retrain rollback resume
 SEED ?= 42
 SEEDS ?= 42 1 2 3 4
 
@@ -67,6 +67,11 @@ policies:
 	PY="$(RUN) python" bash scripts/run_seeds.sh 11 12 13 14 15
 	$(RUN) python -m fraud_detection.models.policies --seeds 11 12 13 14 15 --out reports
 
+# Retraining after the tactic change, on worlds used for nothing else.
+retraining:
+	PY="$(RUN) python" SETS=tabular bash scripts/run_seeds.sh 21 22 23 24 25 26 27 28 29 30
+	$(RUN) python -m fraud_detection.models.retrain_backtest --seeds 21 22 23 24 25 26 27 28 29 30 --out reports
+
 # The live system, after `make up pipeline load-state`. `make live` runs all of it in one terminal.
 LIVE_DAY ?= 60
 TPS ?= 30
@@ -91,6 +96,13 @@ budget:
 feedback:
 	$(RUN) python -m fraud_detection.stream.feedback
 
+# Looks at every finished day; trains, tests and switches models by itself.
+retrain:
+	$(RUN) python -m fraud_detection.stream.retrainer
+
+rollback resume:
+	$(RUN) python -m fraud_detection.stream.retrainer $@
+
 # For analysts: the API on port 8001 and the dashboard on port 8501. Both only on this computer.
 review:
 	$(RUN) uvicorn --factory fraud_detection.review.app:create_default_app --port 8001 --no-access-log
@@ -99,7 +111,7 @@ dashboard:
 	$(RUN) streamlit run src/fraud_detection/review/dashboard.py
 
 live:
-	$(MAKE) -j7 serve worker sink budget feedback review dashboard
+	$(MAKE) -j8 serve worker sink budget feedback retrain review dashboard
 
 replay:
 	$(RUN) python -m fraud_detection.stream.replay send --from-day $(LIVE_DAY) --tps $(TPS)

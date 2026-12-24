@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 
 from fraud_detection.common.settings import Settings
 from fraud_detection.features.processor import FEATURES
-from fraud_detection.models.train_lgbm import Model
+from fraud_detection.models.registry import Registry
 from fraud_detection.serving.scorer import Decision
 from fraud_detection.stream.schema import SCHEMA
 from fraud_detection.stream.topics import Topics, create_topics
@@ -34,7 +34,7 @@ COLUMNS = (
     "transaction_id", "event_ts", "channel", "payer_account_id", "payee_id", "payee_type",
     "amount", "payer_balance_before", "device_id", "ip_subnet_24", "mcc", "auth_method",
     "decision", "frozen", "fraud_probability", "raw_score", "expected_cost_egp", "review_value_egp",
-    "review_price_egp", "model_version", "reasons", "features", "scored_at",
+    "review_price_egp", "model_version", "reasons", "features", "feature_values", "scored_at",
 )  # fmt: skip
 INSERT = (
     f"INSERT INTO decisions ({', '.join(COLUMNS)}) VALUES ({', '.join(['%s'] * len(COLUMNS))}) "
@@ -68,29 +68,53 @@ def time_of(ms: int) -> datetime:
     return datetime.fromtimestamp(ms / 1000, UTC)
 
 
-def rows_for(decisions: list[Decision], booster: lgb.Booster) -> list[tuple[object, ...]]:
-    alerts = [d for d in decisions if d.features is not None]
-    explained = explain(booster, [d.features for d in alerts if d.features is not None])
-    reasons = {
-        d.payment.transaction_id: Jsonb(msgspec.to_builtins(r))
-        for d, r in zip(alerts, explained, strict=True)
-    }
+class Explainer:
+    """Explains each decision with the model that made it, also right after a switch."""
+
+    def __init__(self, registry: Registry) -> None:
+        self._registry = registry
+        self._boosters: dict[str, lgb.Booster] = {}
+
+    def _booster(self, version: str) -> lgb.Booster:
+        if version not in self._boosters:
+            self._boosters[version] = self._registry.model(version).booster
+        return self._boosters[version]
+
+    def __call__(self, decisions: list[Decision]) -> dict[int, list[Reason]]:
+        by_model: dict[str, list[Decision]] = {}
+        for d in decisions:
+            if d.decision != "APPROVE":
+                by_model.setdefault(d.model_version, []).append(d)
+        return {
+            d.payment.transaction_id: reasons
+            for version, alerts in by_model.items()
+            for d, reasons in zip(
+                alerts,
+                explain(self._booster(version), [d.features for d in alerts]),
+                strict=True,
+            )
+        }
+
+
+def rows_for(decisions: list[Decision], explainer: Explainer) -> list[tuple[object, ...]]:
+    reasons = explainer(decisions)
     return [
         (
             p.transaction_id, time_of(p.event_ts_ms), p.channel, p.payer_account_id, p.payee_id,
             p.payee_type, p.amount, p.payer_balance_before, p.device_id, p.ip_subnet_24, p.mcc,
             p.auth_method, d.decision, d.frozen, d.fraud_probability, d.raw_score,
             d.expected_cost_egp, d.review_value_egp, d.review_price_egp, d.model_version,
-            reasons.get(p.transaction_id),
-            None if d.features is None else Jsonb(dict(zip(FEATURES, d.features, strict=True))),
+            Jsonb(msgspec.to_builtins(reasons[p.transaction_id])) if alert else None,
+            Jsonb(dict(zip(FEATURES, d.features, strict=True))) if alert else None,
+            d.features,
             time_of(d.scored_at_ms),
         )
         for d in decisions
-        for p in (d.payment,)
+        for p, alert in ((d.payment, d.decision != "APPROVE"),)
     ]  # fmt: skip
 
 
-async def run(settings: Settings, booster: lgb.Booster, stop: asyncio.Event) -> None:
+async def run(settings: Settings, explainer: Explainer, stop: asyncio.Event) -> None:
     await create_topics(settings)
     consumer = AIOKafkaConsumer(
         Topics.named(settings).decisions,
@@ -111,7 +135,7 @@ async def run(settings: Settings, booster: lgb.Booster, stop: asyncio.Event) -> 
                     continue
                 decisions = [msgspec.json.decode(v, type=Decision) for v in values]
                 async with db.cursor() as cursor:
-                    await cursor.executemany(INSERT, rows_for(decisions, booster))
+                    await cursor.executemany(INSERT, rows_for(decisions, explainer))
                 await db.commit()
                 await consumer.commit()
         finally:
@@ -121,7 +145,7 @@ async def run(settings: Settings, booster: lgb.Booster, stop: asyncio.Event) -> 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = Settings.from_env()
-    await run(settings, Model.load(settings.model_dir).booster, stop_on_signal())
+    await run(settings, Explainer(Registry(settings.model_dir)), stop_on_signal())
 
 
 if __name__ == "__main__":

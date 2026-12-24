@@ -21,7 +21,7 @@ from fraud_detection.common.settings import Settings
 from fraud_detection.features.offline_replay import events_from
 from fraud_detection.features.redis_store import RedisStore, frozen_key, load_history
 from fraud_detection.features.state_backend import EntityState
-from fraud_detection.models.train_lgbm import Model
+from fraud_detection.models.registry import Registry
 from fraud_detection.review.app import create_app
 from fraud_detection.serving.scorer import Decision, Scorer
 from fraud_detection.stream import feedback, sink
@@ -68,7 +68,7 @@ def test_a_verdict_stops_the_next_payment(
 ) -> None:
     client = Redis.from_url(live.redis_url)
     load_history(client, live.redis_prefix, events_from(world.tables["transactions"][4000:5000]))
-    scorer, booster = Scorer.load(live), Model.load(live.model_dir).booster
+    scorer, explainer = Scorer.load(live), sink.Explainer(Registry(live.model_dir))
     key, mule = frozen_key(live.redis_prefix), chain["theft"].payee_id
     member = f"account:{mule}"
 
@@ -87,7 +87,7 @@ def test_a_verdict_stops_the_next_payment(
         store = RedisStore.connect(live.redis_url, live.redis_prefix)
         producer, stop = new_producer(live), asyncio.Event()
         await producer.start()
-        tasks.append(asyncio.create_task(sink.run(live, booster, stop)))
+        tasks.append(asyncio.create_task(sink.run(live, explainer, stop)))
         tasks.append(asyncio.create_task(feedback.run(live, stop)))
         api = httpx.AsyncClient(
             transport=httpx.ASGITransport(create_app(live)), base_url="http://test"
@@ -184,4 +184,4 @@ def test_a_freeze_changes_the_decision_but_not_the_score(world: World, model_dir
         held = scorer(payment, EntityState(payer_count_1h=3, review_price=0.0, frozen="device"))
         assert (held.raw_score, held.fraud_probability) == (free.raw_score, free.fraud_probability)
         assert (held.decision, held.review_value_egp, held.frozen) == ("BLOCK", 0.0, "device")
-        assert held.features is not None  # so that the sink can explain the score
+        assert held.features == free.features
