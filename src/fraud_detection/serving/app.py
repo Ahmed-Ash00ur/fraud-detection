@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from fraud_detection import __version__
 from fraud_detection.common.settings import Settings
 from fraud_detection.decisioning.cost_engine import Action
 from fraud_detection.features.redis_store import RedisStore
@@ -107,7 +108,7 @@ def create_app(
         if isinstance(store, RedisStore):
             await store.close()
 
-    app = FastAPI(title="Fraud scoring", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Fraud scoring", version=__version__, lifespan=lifespan)
     app.add_middleware(Timed)
 
     @app.get("/health")

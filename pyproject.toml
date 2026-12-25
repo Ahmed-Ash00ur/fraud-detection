@@ -1,8 +1,10 @@
 [project]
 name = "fraud-detection"
 version = "0.1.0"
-description = "Real-time instant-payment fraud detection with graph-based money-mule ring detection"
+description = "Real-time fraud detection for instant payments: late labels, a daily review budget, drift and retraining"
 readme = "README.md"
+license = "MIT"
+authors = [{ name = "Ahmed Ashour" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "aiokafka>=0.15.0",

@@ -1,1 +1,1 @@
-"""Shared helpers: configuration, device selection, logging."""
+"""Shared helpers: configuration, settings, event types, device selection."""

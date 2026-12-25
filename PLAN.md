@@ -1,6 +1,6 @@
 # Real-Time Instant-Payment & Mobile-Wallet Fraud Detection — Implementation Plan
 
-> Review changes are listed in **§0** and applied in place below. Where §0 and the body disagree, §0 wins.
+> **§0 is the record of what was decided, tested and found.** Everything from §1 on is the original design, kept as an archive.
 
 ---
 
@@ -8,7 +8,7 @@
 
 1. **No made-up numbers.** Every metric in §7 is a `TBD` placeholder until a real run produces it.
    Acceptance criteria that promised a specific *model gain* (e.g. "GNN +15 pp") are now *measurement
-   tasks*: report the gain, whatever it is. Interviewers ask "how did you get this number?".
+   tasks*: report the gain, whatever it is.
 2. **Simulator circularity guard.** Because we design the data, we could tune it until the GNN wins.
    To prevent that: freeze `simulator v1` (config + code tag) **before** training any graph model, and
    never change it to improve a result. Any later change is `v2` and every model is re-run on it.
@@ -519,6 +519,11 @@
 
 ---
 
+> **Archive: the original design, not what was built.** Everything from here to the end is the plan the work
+> started from, with a few early corrections. Much of it was changed or never built, such as PyG, Locust,
+> Leiden, PyVis, Optuna, the 52 features, the folder layout and the SQL tables, and the `TBD` cells were never
+> filled in. What holds is **§0**, the [README](README.md), the reports in `reports/` and the code.
+
 ## 1. Opinionated Tech Stack
 
 Every component is free, open-source, runs comfortably inside a single 16 GB RAM Windows 11 + WSL2 laptop, and avoids JVM/cluster bloat.
@@ -972,7 +977,7 @@ The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a
 
 ---
 
-## 7. Portfolio Showcase (README / CV) & Stretch Goals
+## 7. README & Stretch Goals
 
 ### 7.1 What to Feature Prominently in `README.md`
 1. **Above-the-Fold 45-Second Demo GIF**:
@@ -993,12 +998,7 @@ The system selects $a^* = \arg\min_{a \in \{\text{APPROVE, REVIEW, BLOCK}\}} C(a
 
 4. **Drift & Retraining Recovery Plot**: A two-panel matplotlib chart: Score PSI over time with the drift onset (Day 75) and the retraining point, and Recall@Budget for the static vs. retrained model. Numbers come from the run.
 
-### 7.2 CV Bullet Templates (fill `[...]` only with measured results)
-* *Built an end-to-end real-time fraud detection system for instant payments (Redpanda, Redis, FastAPI, ONNX Runtime) serving [N] RPS at [X] ms p99, with tested offline/online feature parity.*
-* *Combined GraphSAGE embeddings and fraud-seeded PageRank with calibrated LightGBM to detect money-mule rings; measured [+X pp] mule-hop recall over a tabular baseline under label-delay-aware temporal splits, then tested the idea on two public datasets, where the gain was not confirmed, and reported it.*
-* *Designed an expected-cost decision engine under a fixed analyst alert budget, an analyst console with SHAP reason codes and fraud-ring graphs, and drift-triggered retraining.*
-
-### 7.3 High-Value Stretch Goals (Implement After Core Phases Pass)
+### 7.2 High-Value Stretch Goals (Implement After Core Phases Pass)
 1. **Asynchronous LLM Analyst Case Copilot**: Run a local quantized model (`Qwen2.5-3B-Instruct` via Ollama or structured API call) inside `sink_consumer.py` *only* for queued `REVIEW` cases (~100/day, zero hot-path latency impact) to synthesize raw JSON features, TreeSHAP attributions, and 2-hop ego-graph paths into a concise 3-bullet Suspicious Activity Report (SAR) brief in Streamlit.
 2. **Epistemic-Uncertainty Active Learning Budget Split**: Reserve 90% of the daily analyst budget ($225$ cases) for highest Expected Value of Review ($\text{VoR}$), and allocate 10% ($25$ cases) via ensemble tree-variance exploration on high-amount `APPROVE`-borderline transactions to eliminate model blind spots and accelerate adaptation to novel scam tactics.
 3. **Dynamic Step-Up Friction Action (`CHALLENGE_BIO`)**: Expand the 3-action cost matrix to 4 actions by adding an automated biometric/liveness step-up challenge (`$0.40` friction cost, catches 85% of ATOs, 0% of social-engineering APP scams where the victim themselves authenticates), demonstrating nuanced domain distinction between unauthorized ATO and authorized push-payment fraud.

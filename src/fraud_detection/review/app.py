@@ -13,6 +13,7 @@ from typing import Annotated
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 
+from fraud_detection import __version__
 from fraud_detection.common.config import load_yaml
 from fraud_detection.common.settings import Settings
 from fraud_detection.decisioning.cost_engine import DecisionPolicy
@@ -51,7 +52,7 @@ def create_app(settings: Settings) -> FastAPI:
             await db.execute(SCHEMA.encode())
         yield
 
-    app = FastAPI(title="Fraud review", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Fraud review", version=__version__, lifespan=lifespan)
     Database = Annotated[Db, Depends(database)]
 
     @app.get("/v1/cases")

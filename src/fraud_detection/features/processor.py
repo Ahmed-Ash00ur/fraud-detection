@@ -1,4 +1,4 @@
-"""The single definition of every online feature (PLAN.md §5, groups A-D)."""
+"""The single definition of every online feature, in groups A to D."""
 
 from __future__ import annotations
 

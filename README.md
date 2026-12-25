@@ -2,9 +2,10 @@
 
 Fraud detection for instant transfers and mobile wallets, built around the problems that make fraud
 hard in practice: labels that arrive days late, fraudsters who change tactics, and a review team that
-can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design.
+can only look at so many cases a day. Section 0 of [PLAN.md](PLAN.md) records the decisions, test protocols and
+results, in the order they were made; the rest of that file is the original design, kept as an archive.
 
-**Status:** all five phases are complete: simulator, point-in-time features, baselines, graph features,
+**Status:** complete: simulator, point-in-time features, baselines, graph features,
 GraphSAGE, checks on two public datasets, live scoring over HTTP and Redpanda, the review budget, the
 analyst dashboard, live feedback, drift detection with automatic retraining, monitoring, and a demo in Docker.
 
@@ -334,6 +335,22 @@ by expected cost.
 - **Retries are safe:** Redis remembers each transaction for an hour. The same request gets the same answer
   and counts once; a reused id with other content is refused.
 
+## Where things are
+
+| | |
+| :--- | :--- |
+| `src/fraud_detection/simulator` | the simulated world: accounts, payments, frauds and late reports |
+| `src/fraud_detection/features` | the 42 features, with their state in memory or in Redis |
+| `src/fraud_detection/graph` | graph features and GraphSAGE |
+| `src/fraud_detection/models` | rules, LightGBM, evaluation, retraining and the model registry |
+| `src/fraud_detection/decisioning` | costs, and the price of a review |
+| `src/fraud_detection/serving`, `stream` | the scoring API, and the programs around Redpanda |
+| `src/fraud_detection/review`, `monitoring` | the analyst API and dashboard; drift signals and metrics |
+| `src/fraud_detection/external` | the checks on Elliptic and IEEE-CIS |
+| `src/fraud_detection/common` | event types and settings that all of them share |
+| `configs`, `deploy`, `scripts` | settings; Docker, Prometheus and Grafana; load test, charts and checks |
+| `reports`, `docs`, `tests` | generated results; pictures; tests |
+
 ## Quick start (WSL2 / Linux)
 
 ```bash
@@ -376,3 +393,7 @@ Training all five GraphSAGE networks takes about 2 minutes on an RTX 4050 laptop
 - `ieee/`: `train_transaction.csv` and `train_identity.csv` from
   [IEEE-CIS Fraud Detection](https://www.kaggle.com/competitions/ieee-fraud-detection/data)
   (non-commercial use, after accepting the competition rules).
+
+## License
+
+[MIT](LICENSE) for the code. The public datasets keep their own terms, given above.
