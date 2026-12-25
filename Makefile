@@ -2,7 +2,7 @@
 EXTRA ?= gpu
 RUN = uv run --extra $(EXTRA)
 
-.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies feedback review dashboard live retraining retrain rollback resume check-alerts demo demo-check demo-down
+.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies feedback review dashboard live retraining measures plots retrain rollback resume check-alerts demo demo-check demo-down
 SEED ?= 42
 SEEDS ?= 42 1 2 3 4
 
@@ -71,6 +71,15 @@ policies:
 retraining:
 	PY="$(RUN) python" SETS=tabular bash scripts/run_seeds.sh 21 22 23 24 25 26 27 28 29 30
 	$(RUN) python -m fraud_detection.models.retrain_backtest --seeds 21 22 23 24 25 26 27 28 29 30 --out reports
+
+# Are the probabilities right, and what does each budget save? On the worlds of `make policies`,
+# plus the drift of the scores on those of `make retraining`. Nothing is chosen with it.
+measures:
+	$(RUN) python -m fraud_detection.models.measures --out reports
+
+# The pictures in docs/, from the files in reports/.
+plots:
+	$(RUN) python scripts/plot_reports.py
 
 # The live system, after `make up pipeline load-state`. `make live` runs all of it in one terminal.
 LIVE_DAY ?= 60

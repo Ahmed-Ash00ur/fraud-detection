@@ -454,8 +454,54 @@
     - *Found on the way:* a replay that was stopped lost the 29 payments it was waiting for, and now sends whatever has no
       decision; the sink used a whole core for explanations, now a fifth; and with `restart: on-failure`, Docker revived half
       the demo after WSL had shut down, so nothing restarts by itself.
+    - *Recording (section 7.1):* forgotten at first and added afterwards. `docs/demo.gif` shows 8 simulated days and one case. A
+      withdrawal of 6,500 EGP that was only held for review in the run without an analyst was blocked in the run
+      where an analyst had frozen the account 52 minutes earlier. The reviews of earlier days were settled with the
+      simulator's truth beforehand, without freezes. The drift plot of section 7.1 came later still, see item 35.
     - *Changed from the body:* one image instead of three, no hourly PSI on 15 features (item 30 says why), and a Compose
       file of its own instead of a profile, so that the demo cannot touch the development data.
+
+34. **Three measurements that sections 6.4 and 7.1 ask for and that were still missing.** Written before any of
+    them was computed. They describe the system as it is. No model, price, budget or rule is changed because of
+    them: the worlds were all used before, so a choice made on them would have no fair test left.
+    - *Are the probabilities right?* The tabular model on the worlds of item 26 (seeds 11-15), days 60-74 and 75-90
+      apart. Payments are grouped by predicted probability at 0.1, 0.5, 2, 5, 10, 20, 40, 60 and 80%, and in each group
+      the predicted share is compared with the true one. Brier score, also as skill against always predicting the
+      true base rate, because fraud is so rare that the plain score is always small. Everything twice: against all
+      frauds, and against the ones that were ever reported, since the model can only learn from those.
+    - *What do wrong probabilities cost?* The policy of item 25 is run again with probabilities corrected in
+      hindsight, by isotonic regression on the truth of the same days. No live system could do that. It shows
+      about how much there is to win from better calibration, and is not a result of the system.
+    - *Money for each budget:* the same model, policy, costs and worlds, days 60-90, with 0, 25, 50, 100, 250, 500 and
+      1000 reviews a day allowed. Net EGP saved a day, reviews really used, and the difference to 100 reviews, paired
+      over worlds. The analysts are assumed to be equally good at every budget.
+    - *Picture of the drift:* on the worlds of item 31 (seeds 21-30), day by day from 60 to 90: PSI of the first model's
+      scores against days 53-59, and recall at 100 for the first model and for retraining on alarm, over all ten
+      worlds together. The recall comes from the saved results of item 31 and is not computed again.
+
+35. **Result of item 34, and what is left out for good.** `make measures plots`; `reports/probabilities_and_budget.md`,
+    `docs/probabilities.png`, `docs/money_by_budget.png` and `docs/drift.png`.
+    - *The probabilities are too low.* On days 60-74 they add up to 65% of all frauds and 97% of the reported ones,
+      so the model has learned what it was shown. On days 75-90 it is 37% and 56%. Brier skill 0.65 and 0.25.
+    - *Correcting them would cost money,* 9,732 EGP a day [3,778, 15,686], in all five worlds. That was not expected. The
+      reason was looked for after the result was seen: counted payment by payment, as the cost engine does,
+      the corrected probabilities are better (322,956 against 319,284). But the cost engine takes every mule
+      transfer for new stolen money. Higher probabilities make it block 74 honest payments a day instead of 16 for money
+      that is mostly counted already.
+    - *Known weakness, to be tested on new worlds if ever:* the cost engine should count money that moves on only
+      once. Better calibration makes sense only after that.
+    - *Budget:* no analysts 121,757 EGP a day, 100 reviews 144,025, 250 reviews 146,920 (+2,895 [-214, +6,004]). At most 210
+      payments a day are worth a review, so a larger budget is not used.
+    - *Drift:* PSI of the scores stayed at or below 0.015 on every day of all ten worlds.
+    - *Left out of the plan's body, with the reason:*
+      dollar recall and precision for every model (section 6.4), because the net saving already weighs each fraud by its
+      amount and each false alarm by its cost;
+      a parameter search with Optuna, because every comparison here is between models with the same settings, and new
+      settings would mean new worlds and all comparisons again;
+      a timer for each case in the analyst's queue, because the simulator does not say how fast a case has to be
+      answered, so any limit would be invented;
+      Wasserstein distance, because PSI of the scores already showed that watching the whole distribution does not see
+      this kind of fraud.
 
 ---
 

@@ -8,7 +8,10 @@ can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design
 GraphSAGE, checks on two public datasets, live scoring over HTTP and Redpanda, the review budget, the
 analyst dashboard, live feedback, drift detection with automatic retraining, monitoring, and a demo in Docker.
 
-![The analyst dashboard: a queue, one open case with its reasons, and the payments around it](docs/dashboard.jpg)
+![Forty seconds of the running system: one command starts it, fraudsters change their tactics, a new model takes over, and an analyst freezes a mule account whose next withdrawal is blocked](docs/demo.gif)
+
+*Recorded from [the demo below](#see-it-run) and sped up: 500 payments a second, simulated data. For the last scene the payments were
+paused while the analyst decided, and the reviews of earlier days had been settled beforehand.*
 
 ## See it run
 
@@ -119,6 +122,11 @@ Net EGP saved a day by the tabular model, on five new worlds used for nothing el
 | Most money saved first | 131,251 | +15,050 [+7,151, +22,949] |
 | Most money saved first, with automatic blocking | 144,025 | +27,825 [+17,485, +38,164] |
 
+![Money saved per day against the number of reviews allowed: 121,757 EGP without analysts, 144,025 with 100 reviews, and flat from 250 on](docs/money_by_budget.png)
+
+- **A larger team would hardly pay.** Without any analyst, automatic blocking alone saves 121,757 EGP a day; 100
+  reviews add 22,268 [+16,321, +28,215]. Allowing 250 adds 2,895 more, which is not certain
+  [-214, +6,004]. Beyond that nothing changes, because only about 210 payments a day are worth a review.
 - **The live price costs almost nothing.** Picking the best 100 with hindsight would save 0.2% more. No day
   went above 101 reviews.
 - **The graph model just missed.** Graph features save 6,828 EGP a day more [+1,850, +11,806], a real
@@ -131,6 +139,25 @@ Net EGP saved a day by the tabular model, on five new worlds used for nothing el
 
 The costs of reviewing, delaying and declining are [our assumptions](configs/decision_policy.yaml). Protocol:
 PLAN.md section 0, items 24 and 25. Full table: [phase4_policy.md](reports/phase4_policy.md).
+
+### Are the probabilities right?
+
+The policy multiplies money by the probability of fraud, so that number has to mean something. It is too low:
+
+![Predicted against real share of fraud: both periods lie above the diagonal, the one after the change of tactics much further](docs/probabilities.png)
+
+- **The model expects what gets reported.** On days 60-74 its probabilities add up to 97% of the frauds that were ever
+  reported, but only 65% of all frauds, because nobody reports the rest. After the change of tactics it is
+  37% of all frauds.
+- **Brier skill** (1 is perfect, 0 is no better than always predicting the average) is 0.65 before the change and 0.25
+  after it.
+- **Better probabilities would not save more here.** Corrected in hindsight with the truth, they would have cost 9,732 EGP a
+  day [3,778, 15,686]. The policy weighs each payment alone, so it counts stolen money again each time a mule
+  moves it on, and with higher probabilities it blocks 74 honest payments a day instead of 16. The low
+  probabilities happen to hide that weakness of the policy.
+
+This was measured last, on worlds used before, so no setting was changed because of it. Full table, with the budgets above:
+[probabilities_and_budget.md](reports/probabilities_and_budget.md).
 
 ### When fraudsters change tactics
 
@@ -146,6 +173,8 @@ Net EGP saved a day after the change (days 75-90), on ten new worlds scored once
 | Never retrained | 87,592 | |
 | Retrained on alarm | 98,759 | +11,167 [+3,290, +19,043] |
 | Retrained every 7 days | 97,576 | +9,984 [+4,568, +15,400] |
+
+![The drift of the scores stays near zero while the share of frauds found falls; with retraining it recovers](docs/drift.png)
 
 - **Retraining helps, but it does not undo the damage.** Before the change the system saved 203,670 a day.
   The new frauds are harder in themselves, and nobody can learn from them before they are reported.
@@ -198,7 +227,9 @@ its queue. Everything ran on one laptop, without a network in between ([details]
 
 ### What the analyst sees and changes
 
-The picture at the top is a real case from a trial run: an account that sends three transfers within 12
+![The analyst dashboard: a queue, one open case with its reasons, and the payments around it](docs/dashboard.jpg)
+
+This is a real case from a trial run: an account that sends three transfers within 12
 minutes, from a device it never used, at 76 times its usual amount. All data is simulated.
 
 - **Made for the common case.** About 7 in 8 reviews are honest payments. Clearing one takes a single key
@@ -312,6 +343,7 @@ make compare        # the five-world comparison above, about 20 minutes on a lap
 make elliptic ieee  # the public datasets, once downloaded (see below)
 make policies       # five new worlds, the review budget and the graph decision, about 20 minutes
 make retraining     # ten new worlds, retraining after the change of tactics, about 45 minutes
+make measures plots # after those two: probabilities, review budgets and the charts, under a minute
 ```
 
 The live system, after `make pipeline`:
