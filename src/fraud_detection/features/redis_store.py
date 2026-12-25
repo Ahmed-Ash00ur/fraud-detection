@@ -15,6 +15,7 @@ from pathlib import Path
 import msgspec
 from prometheus_client import Histogram
 from redis import Redis
+from redis.asyncio import BlockingConnectionPool
 from redis.asyncio import Redis as AsyncRedis
 from redis.exceptions import RedisError, ResponseError
 
@@ -24,6 +25,7 @@ from fraud_detection.features.state_store import StateUnavailable, TransactionCo
 from fraud_detection.monitoring.metrics import ANSWER_TIMES
 
 SCRIPT = Path(__file__).with_name("redis_state.lua").read_text(encoding="utf-8")
+CONNECTIONS = 100  # of one process
 REMEMBER_S = 3600  # how long a repeated request is recognised
 STATE = Histogram(
     "fraud_state_seconds", "Time to read and update the history in Redis.", buckets=ANSWER_TIMES
@@ -124,8 +126,17 @@ class RedisStore:
 
     @classmethod
     def connect(cls, url: str, prefix: str) -> RedisStore:
-        # A retry after a timeout is safe: the script recognises the transaction.
-        return cls(AsyncRedis.from_url(url, socket_timeout=1, socket_connect_timeout=1), prefix)
+        # A caller may try again after a timeout: the script recognises the transaction.
+        # When all connections are busy, a payment waits for one. The default pool refuses it at
+        # once, which turned every stall of half a second into refused payments.
+        pool = BlockingConnectionPool.from_url(
+            url,
+            max_connections=CONNECTIONS,
+            timeout=1,
+            socket_timeout=1,
+            socket_connect_timeout=1,
+        )
+        return cls(AsyncRedis.from_pool(pool), prefix)
 
     async def observe(self, event: PaymentEvent) -> EntityState:
         try:

@@ -197,9 +197,11 @@ def report(runs: list[Run], args: argparse.Namespace, sent: int, stored: int) ->
     return "\n".join(lines)
 
 
-async def measure(requests: list[bytes], args: argparse.Namespace) -> list[Run]:
+async def measure(requests: list[bytes], args: argparse.Namespace) -> tuple[Run, list[Run]]:
+    """The warm-up, then the runs that count."""
     client, warm = Client(), int(args.rate * args.warmup)
-    await drive(client, requests[:warm], args.rate)
+    warmup = await drive(client, requests[:warm], args.rate)
+    print("warm-up", warmup, flush=True)
     size, runs = int(args.rate * args.seconds), []
     for i in range(args.runs):
         gc.collect()
@@ -207,7 +209,7 @@ async def measure(requests: list[bytes], args: argparse.Namespace) -> list[Run]:
         runs.append(await drive(client, requests[begin : begin + size], args.rate))
         print(runs[-1], flush=True)
     client.close()
-    return runs
+    return warmup, runs
 
 
 def main() -> None:
@@ -244,7 +246,7 @@ def main() -> None:
         server = start_server(settings, args.workers)
         try:
             gc.freeze()
-            runs = uvloop.run(measure(requests, args))
+            warmup, runs = uvloop.run(measure(requests, args))
         finally:
             server.send_signal(signal.SIGTERM)  # publishes what is still waiting
             server.wait(timeout=30)
@@ -258,8 +260,12 @@ def main() -> None:
         body = {"workers": args.workers, "published": stored, "runs": runs}
         raw = msgspec.json.format(msgspec.json.encode(body), indent=2)
         (args.out / "phase3_latency.json").write_bytes(raw + b"\n")
-    if stored != needed:
-        raise SystemExit(f"{needed - stored} decisions did not reach the topic")
+    failed = warmup.errors + sum(r.errors for r in runs)
+    if failed or stored != needed:
+        raise SystemExit(
+            f"{failed} requests failed, {warmup.errors} of them in the warm-up; "
+            f"{needed - failed - stored} answered decisions did not reach the topic"
+        )
 
 
 if __name__ == "__main__":

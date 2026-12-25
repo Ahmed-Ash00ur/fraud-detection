@@ -203,15 +203,18 @@ items 29 to 31. Full table: [phase5_retraining.md](reports/phase5_retraining.md)
 
 | | p50 | p95 | p99 | Errors |
 | :--- | ---: | ---: | ---: | ---: |
-| Worst run | 1.3 ms | 3.0 ms | 4.8 ms | 0 of 90,000 in all runs |
+| Worst run | 1.2 ms | 2.8 ms | 4.3 ms | 0 of 90,000 in all runs |
 | Target, set beforehand | < 10 ms | < 25 ms | < 50 ms | 0 |
 
 Requests leave on a fixed schedule and the clock starts when each was due, so a stalled server cannot hide
 its queue. Everything ran on one laptop, without a network in between ([details](reports/phase3_latency.md)).
 
-- **One open question.** In the last of these measurements, 610 of 95,000 decisions were answered but not found on
-  the topic afterwards. It did not happen again in 2 repeats of nearly the same length and 13 short ones, and the cause is unknown.
-  The load test now fails when it happens.
+- **What 610 missing decisions led to.** One earlier measurement found only 94,390 of 95,000 decisions on the topic. The API
+  refused a payment at once when all its 100 connections to Redis were busy, instead of letting it wait, and the
+  load test did not count refusals during its warm-up. Freezing Redis for 1.6 s in the warm-up gave the same picture:
+  no error reported, 734 decisions missing, and exactly 734 payments refused. Nothing that was answered got
+  lost. The logs of the first case are gone, so this is its likely cause, not a proven one. Payments now wait up to a second:
+  a freeze of 0.8 s refuses none, 306 before.
 - **The same features live as in training.** Over 5,000 payments after 10 days of history, all 210,000 values
   from Redis were bit-identical to the training pipeline's. A test in CI checks 1,000 payments.
 - **A crash changes nothing.** With the stream worker and the database writer killed half way through

@@ -435,7 +435,7 @@
       (7) the memory of the whole stack is measured and stated.
       CI builds the image and runs the start and check (2) on a machine that is not ours.
 
-33. **Result of item 32: monitoring and the demo work; one question stays open.** Checked with
+33. **Result of item 32: monitoring and the demo work; one question stayed open (item 36).** Checked with
     `scripts/check_demo.py`, which asks every target and runs every query of both dashboards.
     - (1) *Start:* from a copy that holds only what git holds, 3.5 minutes to build and 4 to prepare (without the
       download of the base images). A later start takes 16 seconds, against a target of 90.
@@ -449,7 +449,7 @@
     - (5) *Development database:* unchanged, compared by checksum.
     - (6) *Latency with metrics on:* worst run p50 1.3, p95 3.0, p99 4.8 ms, no errors in 90,000 requests.
       **Open:** that measurement found 94,390 of 95,000 decisions on the topic. In 2 more runs of nearly that length and
-      13 short ones nothing was missing. The cause is unknown; the load test now fails when it happens.
+      13 short ones nothing was missing. The load test now fails when it happens. Item 36 has the likely cause.
     - (7) *Memory:* about 4 GB for everything.
     - *Found on the way:* a replay that was stopped lost the 29 payments it was waiting for, and now sends whatever has no
       decision; the sink used a whole core for explanations, now a fifth; and with `restart: on-failure`, Docker revived half
@@ -502,6 +502,20 @@
       answered, so any limit would be invented;
       Wasserstein distance, because PSI of the scores already showed that watching the whole distribution does not see
       this kind of fraud.
+
+36. **The 610 missing decisions of item 33: a real fault, and very likely the cause.**
+    - *Fault:* the Redis client opens at most 100 connections in each API process and refuses the next payment at once,
+      with 503. At 500 payments a second, any stall of about 0.4 s or more reaches that limit.
+    - *Why nobody saw it:* the load test threw away the result of its warm-up, and the command that ran it showed only
+      some lines of the output.
+    - *Reproduced:* Redis frozen for 1.6 s during the warm-up. No error in the measured part, all targets met, 9,266 of
+      10,000 decisions on the topic, and 734 payments refused. Every payment that was answered was recorded.
+    - *Not proven for the original run:* its logs and counters were deleted, and what would have stalled then is unknown.
+    - *Fix:* a payment waits up to one second for a free connection. Refused payments with Redis frozen in the warm-up: 0.8 s,
+      306 before and 0 after; 1.6 s, 734 before and 235 after. The 235 waited longer than the limit of one second, which stays:
+      a caller should hear that the history is unavailable. The load test counts the warm-up and fails on any refusal.
+    - *The other side:* with Redpanda frozen for 3 s, nothing was refused and all 10,000 decisions arrived.
+    - *Latency after the fix:* worst run p50 1.2, p95 2.8, p99 4.3 ms, no errors in 90,000 requests, 95,000 of 95,000 decisions.
 
 ---
 

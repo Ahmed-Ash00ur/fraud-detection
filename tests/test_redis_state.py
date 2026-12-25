@@ -16,7 +16,13 @@ from services import redis_namespace
 from fraud_detection.common.schemas import PaymentEvent
 from fraud_detection.common.settings import Settings
 from fraud_detection.features.offline_replay import events_from
-from fraud_detection.features.redis_store import RedisStore, clear, frozen_key, load_history
+from fraud_detection.features.redis_store import (
+    CONNECTIONS,
+    RedisStore,
+    clear,
+    frozen_key,
+    load_history,
+)
 from fraud_detection.features.state_backend import DAY, HOUR, MINUTE, EntityState, InMemoryBackend
 from fraud_detection.features.state_store import StateUnavailable, TransactionConflict
 
@@ -145,6 +151,17 @@ def test_a_late_payment_sees_its_own_window(live: Settings) -> None:
     assert states[2].payer_count_24h == 1
     assert states[2].payee_first_ts is None  # the sighting of NEW is still in the future
     assert observe_all(live, [payment(4, T0 + DAY + 1, payee_id="NEW")])[0].payee_first_ts == late
+
+
+def test_payments_that_come_at_once_wait_for_a_connection(live: Settings) -> None:
+    start_empty(live)
+
+    async def go() -> list[EntityState]:
+        async with connected(live) as store:
+            at_once = [store.observe(payment(i, T0 + i)) for i in range(3 * CONNECTIONS)]
+            return await asyncio.gather(*at_once)
+
+    assert len(asyncio.run(go())) == 3 * CONNECTIONS
 
 
 def test_missing_history_is_refused(live: Settings) -> None:
