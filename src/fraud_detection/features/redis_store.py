@@ -13,6 +13,7 @@ from itertools import batched
 from pathlib import Path
 
 import msgspec
+from prometheus_client import Histogram
 from redis import Redis
 from redis.asyncio import Redis as AsyncRedis
 from redis.exceptions import RedisError, ResponseError
@@ -20,9 +21,13 @@ from redis.exceptions import RedisError, ResponseError
 from fraud_detection.common.schemas import PaymentEvent
 from fraud_detection.features.state_backend import EntityState, piastres, set_baseline
 from fraud_detection.features.state_store import StateUnavailable, TransactionConflict
+from fraud_detection.monitoring.metrics import ANSWER_TIMES
 
 SCRIPT = Path(__file__).with_name("redis_state.lua").read_text(encoding="utf-8")
 REMEMBER_S = 3600  # how long a repeated request is recognised
+STATE = Histogram(
+    "fraud_state_seconds", "Time to read and update the history in Redis.", buckets=ANSWER_TIMES
+)
 
 
 def price_key(prefix: str) -> str:
@@ -124,9 +129,10 @@ class RedisStore:
 
     async def observe(self, event: PaymentEvent) -> EntityState:
         try:
-            answer = await self._script(
-                keys=script_keys(self._prefix, event), args=script_args(event, self._remember_s)
-            )
+            with STATE.time():
+                answer = await self._script(
+                    keys=script_keys(self._prefix, event), args=script_args(event, self._remember_s)
+                )
         except ResponseError as error:
             if str(error).startswith("CONFLICT"):
                 raise TransactionConflict(str(error)) from error

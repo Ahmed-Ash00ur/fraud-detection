@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from fraud_detection.common.settings import Settings
 from fraud_detection.features.processor import FEATURES
 from fraud_detection.models.registry import Registry
+from fraud_detection.monitoring.metrics import LAST_ROUND, serve_metrics
 from fraud_detection.serving.scorer import Decision
 from fraud_detection.stream.schema import SCHEMA
 from fraud_detection.stream.topics import Topics, create_topics
@@ -53,7 +54,7 @@ def explain(booster: lgb.Booster, rows: list[list[float | None]]) -> list[list[R
     if not rows:
         return []
     x = np.array(rows, dtype=np.float32)  # None becomes NaN
-    contributions = np.asarray(booster.predict(x, pred_contrib=True))[:, :-1]
+    contributions = np.asarray(booster.predict(x, pred_contrib=True, num_threads=1))[:, :-1]
     return [
         [
             Reason(FEATURES[i], row[i], round(float(shap[i]), 4))
@@ -130,6 +131,7 @@ async def run(settings: Settings, explainer: Explainer, stop: asyncio.Event) -> 
         try:
             while not stop.is_set():
                 batch = await consumer.getmany(timeout_ms=200, max_records=1000)
+                LAST_ROUND.labels("sink").set_to_current_time()
                 values = [r.value for records in batch.values() for r in records]
                 if not values:
                     continue
@@ -145,6 +147,7 @@ async def run(settings: Settings, explainer: Explainer, stop: asyncio.Event) -> 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = Settings.from_env()
+    serve_metrics(settings)
     await run(settings, Explainer(Registry(settings.model_dir)), stop_on_signal())
 
 

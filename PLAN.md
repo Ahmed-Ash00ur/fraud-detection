@@ -412,6 +412,51 @@
       reality blocked payments never get a label; here they do. The live system learns from reports and
       confirmed cases, the backtest from reports only.
 
+32. **Monitoring and the demo: design and acceptance, written before either was built.**
+    - *Two clocks, two sources.* Prometheus holds what the programs do now: rate, latency, errors, backlog.
+      What happened to the money is read from PostgreSQL on the clock of the payments, because a replay
+      runs days in minutes and a restart must not lose a day. So there are two Grafana dashboards,
+      "Live scoring" and "Fraud and drift", and Grafana gets a role that can only read.
+    - *PSI stays a picture, not an alarm* (item 30). The alarm is the share of reported frauds that were stopped.
+    - *The demo is its own Compose project* with its own volumes and only local ports. It never touches the
+      database or the data of `make live`. One image for all programs, CPU only, without PyTorch.
+    - *What it shows.* World 42 from day 74 at 250 payments a second, a day in about 92 seconds. Transfers,
+      cash-in and cash-out wait for an answer from the API; card payments arrive on the topic. The tactics
+      change on day 75, and the system has to notice and retrain by itself.
+    - *Acceptance.* From a copy that holds only what git holds, with nothing but Docker:
+      (1) one command brings everything up, and the times of the first and of a later start are measured and
+      published as they are; the plan's 90 seconds are kept as the target for a later start, since the first
+      one has to simulate, train and load 73 days;
+      (2) every Prometheus target is up, and every panel of both dashboards returns data;
+      (3) the alarm comes by itself, the model is switched, both can be seen in Grafana, and no request fails;
+      (4) stopping the worker raises an alert while the API keeps answering, and nothing is lost afterwards;
+      (5) the development database is unchanged;
+      (6) latency is measured again with metrics on, against the same targets as before;
+      (7) the memory of the whole stack is measured and stated.
+      CI builds the image and runs the start and check (2) on a machine that is not ours.
+
+33. **Result of item 32: monitoring and the demo work; one question stays open.** Checked with
+    `scripts/check_demo.py`, which asks every target and runs every query of both dashboards.
+    - (1) *Start:* from a copy that holds only what git holds, 3.5 minutes to build and 4 to prepare (without the
+      download of the base images). A later start takes 16 seconds, against a target of 90.
+    - (2) *Targets and panels:* all 7 targets up, all panels with data.
+    - (3) *The story, played to day 90* at 500 payments a second: 399,294 payments sent and stored, 189,843
+      requests, none failed. Alarms on day 77 and day 86, both Challengers won. The contest of day 77 has the amounts
+      of the backtest. Of 108,226 payments compared, 48 had any feature value other than in the offline
+      pipeline, because payments now arrive on two ways at once.
+    - (4) *Worker stopped for 45 seconds:* two alerts, the API answered as before, 5,000 waiting payments worked off
+      in about 15 seconds, none lost.
+    - (5) *Development database:* unchanged, compared by checksum.
+    - (6) *Latency with metrics on:* worst run p50 1.3, p95 3.0, p99 4.8 ms, no errors in 90,000 requests.
+      **Open:** that measurement found 94,390 of 95,000 decisions on the topic. In 2 more runs of nearly that length and
+      13 short ones nothing was missing. The cause is unknown; the load test now fails when it happens.
+    - (7) *Memory:* about 4 GB for everything.
+    - *Found on the way:* a replay that was stopped lost the 29 payments it was waiting for, and now sends whatever has no
+      decision; the sink used a whole core for explanations, now a fifth; and with `restart: on-failure`, Docker revived half
+      the demo after WSL had shut down, so nothing restarts by itself.
+    - *Changed from the body:* one image instead of three, no hourly PSI on 15 features (item 30 says why), and a Compose
+      file of its own instead of a profile, so that the demo cannot touch the development data.
+
 ---
 
 ## 1. Opinionated Tech Stack

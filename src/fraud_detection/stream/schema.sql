@@ -93,10 +93,19 @@ CREATE TABLE IF NOT EXISTS evenings (
     day           INTEGER PRIMARY KEY,  -- day 1 is the first day of the data
     share_stopped DOUBLE PRECISION,     -- of the frauds reported so far from the last days
     usual_share   DOUBLE PRECISION,     -- the same on the reference days
+    alarm_below   DOUBLE PRECISION,     -- the share at which the alarm starts
     alarm         BOOLEAN NOT NULL,
     score_psi     DOUBLE PRECISION,     -- shown to people only: it missed the drift in development
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at      TIMESTAMPTZ           -- the end of that day on the clock of the payments
 );
+-- Databases from before there were dashboards.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_attribute
+                   WHERE attrelid = 'evenings'::regclass AND attname = 'ended_at') THEN
+        ALTER TABLE evenings ADD COLUMN ended_at TIMESTAMPTZ, ADD COLUMN alarm_below DOUBLE PRECISION;
+    END IF;
+END $$;
 
 -- Every contest between Champion and Challenger, and every switch. After a person has rolled a model
 -- back, nothing switches by itself until that person resumes.

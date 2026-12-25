@@ -1,0 +1,68 @@
+# `make check-alerts`
+rule_files: [alerts.yml]
+evaluation_interval: 5s
+
+tests:
+  - name: a healthy system is quiet
+    interval: 5s
+    input_series:
+      - { series: 'up{job="worker"}', values: "1x60" }
+      - { series: 'fraud_last_round_timestamp_seconds{job="worker", program="worker"}', values: "0+5x60" }
+      - { series: 'fraud_request_seconds_count{status="200"}', values: "0+500x60" }
+      - { series: 'fraud_request_seconds_bucket{status="200", le="0.004"}', values: "0+498x60" }
+      - { series: 'fraud_request_seconds_bucket{status="200", le="+Inf"}', values: "0+500x60" }
+      - { series: 'fraud_decisions_lost_total{job="api"}', values: "0x60" }
+      - { series: 'fraud_redis_used_bytes', values: "100x60" }
+      - { series: 'fraud_redis_limit_bytes', values: "1000x60" }
+      - { series: 'fraud_tactics_alarm', values: "0x60" }
+      - { series: 'redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="events.payments"}', values: "0+500x60" }
+      - { series: 'redpanda_kafka_consumer_group_committed_offset{redpanda_topic="events.payments", redpanda_group="events.scorer"}', values: "0+499x60" }
+    promql_expr_test:
+      - { expr: 'ALERTS', eval_time: 5m, exp_samples: [] }
+
+  - name: the worker stops, and payments pile up
+    interval: 5s
+    input_series:
+      - { series: 'up{job="worker"}', values: "1x5 0x30" }
+      - { series: 'redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="events.payments"}', values: "0+500x35" }
+      - { series: 'redpanda_kafka_consumer_group_committed_offset{redpanda_topic="events.payments", redpanda_group="events.scorer"}', values: "0+500x5 2500x30" }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ProgramDown
+        exp_alerts:
+          - { exp_labels: { job: worker }, exp_annotations: { summary: "worker does not answer" } }
+      - eval_time: 1m
+        alertname: PaymentsWait
+        exp_alerts: [{ exp_annotations: { summary: "Payments arrive faster than they are decided" } }]
+
+  - name: a loop that hangs, and a contest that only takes its time
+    interval: 5s
+    input_series:
+      - { series: 'fraud_last_round_timestamp_seconds{job="sink", program="sink"}', values: "0x60" }
+      - { series: 'fraud_last_round_timestamp_seconds{job="retrainer", program="retrainer"}', values: "0x60" }
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ProgramHangs
+        exp_alerts:
+          - { exp_labels: { job: sink, program: sink }, exp_annotations: { summary: "sink is stuck" } }
+
+  - name: the API fails, is slow and loses decisions, and Redis is nearly full
+    interval: 5s
+    input_series:
+      - { series: 'fraud_request_seconds_count{status="503"}', values: "0+5x60" }
+      - { series: 'fraud_request_seconds_bucket{status="503", le="0.05"}', values: "0+1x60" }
+      - { series: 'fraud_request_seconds_bucket{status="503", le="0.1"}', values: "0+5x60" }
+      - { series: 'fraud_request_seconds_bucket{status="503", le="+Inf"}', values: "0+5x60" }
+      - { series: 'fraud_decisions_lost_total{job="api"}', values: "0x20 7x40" }
+      - { series: 'fraud_redis_used_bytes', values: "950x60" }
+      - { series: 'fraud_redis_limit_bytes', values: "1000x60" }
+      - { series: 'fraud_tactics_alarm', values: "0x20 1x40" }
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 3m
+        exp_samples:
+          - { labels: '{alertname="RequestsFail"}', value: 1 }
+          - { labels: '{alertname="AnswersSlow"}', value: 1 }
+          - { labels: '{alertname="DecisionsLost"}', value: 1 }
+          - { labels: '{alertname="RedisAlmostFull"}', value: 1 }
+          - { labels: '{alertname="FraudChanged"}', value: 1 }

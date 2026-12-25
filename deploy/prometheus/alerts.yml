@@ -1,0 +1,44 @@
+# What a person should look at. The dashboard "Live scoring" lists the ones that are true now.
+groups:
+  - name: fraud
+    rules:
+      - alert: ProgramDown
+        expr: up == 0
+        for: 10s
+        annotations: { summary: "{{ $labels.job }} does not answer" }
+
+      # It answers, but its loop does not come round: it waits for something that is gone.
+      - alert: ProgramHangs
+        expr: >-
+          time() - fraud_last_round_timestamp_seconds{job!="retrainer"} > 30
+          or time() - fraud_last_round_timestamp_seconds{job="retrainer"} > 600
+        annotations: { summary: "{{ $labels.program }} is stuck" }
+
+      - alert: RequestsFail
+        expr: sum(rate(fraud_request_seconds_count{status=~"5.."}[1m])) > 0
+        annotations: { summary: "The API could not answer some payments" }
+
+      - alert: AnswersSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(fraud_request_seconds_bucket[1m]))) > 0.05
+        for: 1m
+        annotations: { summary: "One answer in a hundred takes longer than 50 ms" }
+
+      - alert: PaymentsWait
+        expr: >-
+          sum(redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="events.payments"})
+          - sum(redpanda_kafka_consumer_group_committed_offset{redpanda_topic="events.payments", redpanda_group="events.scorer"})
+          > 1000
+        for: 10s
+        annotations: { summary: "Payments arrive faster than they are decided" }
+
+      - alert: DecisionsLost
+        expr: increase(fraud_decisions_lost_total[10m]) > 0
+        annotations: { summary: "Payments were answered, but the decisions were not recorded" }
+
+      - alert: RedisAlmostFull
+        expr: fraud_redis_used_bytes > 0.9 * (fraud_redis_limit_bytes > 0)
+        annotations: { summary: "When Redis is full, no payment can be scored" }
+
+      - alert: FraudChanged
+        expr: fraud_tactics_alarm == 1
+        annotations: { summary: "Far fewer reported frauds were stopped than usual; see Fraud and drift" }

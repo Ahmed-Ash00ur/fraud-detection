@@ -18,6 +18,7 @@ import platform
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -146,6 +147,8 @@ async def recorded(settings: Settings, delete: bool) -> int:
 def start_server(settings: Settings, workers: int) -> subprocess.Popen[bytes]:
     values = msgspec.structs.asdict(settings)
     env = {**os.environ, **{f"FRAUD_{k.upper()}": str(v) for k, v in values.items()}}
+    # As in the demo: the processes share their metrics.
+    env["PROMETHEUS_MULTIPROC_DIR"] = tempfile.mkdtemp(prefix="metrics-")
     app = "fraud_detection.serving.app:create_default_app"
     command = [sys.executable, "-m", "uvicorn", "--factory", app, "--host", HOST]
     command += ["--port", str(PORT), "--workers", str(workers), "--no-access-log"]
@@ -255,6 +258,8 @@ def main() -> None:
         body = {"workers": args.workers, "published": stored, "runs": runs}
         raw = msgspec.json.format(msgspec.json.encode(body), indent=2)
         (args.out / "phase3_latency.json").write_bytes(raw + b"\n")
+    if stored != needed:
+        raise SystemExit(f"{needed - stored} decisions did not reach the topic")
 
 
 if __name__ == "__main__":

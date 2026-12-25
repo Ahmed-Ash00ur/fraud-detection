@@ -9,6 +9,7 @@ from pathlib import Path
 
 import msgspec
 import numpy as np
+from prometheus_client import Counter
 
 from fraud_detection.common.config import load_yaml
 from fraud_detection.common.schemas import PaymentEvent
@@ -27,6 +28,9 @@ from fraud_detection.models.export_onnx import OnnxScorer
 from fraud_detection.models.registry import ModelFiles, Registry
 
 log = logging.getLogger(__name__)
+DECISIONS = Counter(
+    "fraud_decisions", "Payments decided, by the model that did it.", ["decision", "model"]
+)
 
 
 class Decision(msgspec.Struct, frozen=True):
@@ -109,6 +113,7 @@ class Scorer:
         if state.frozen is not None:
             # There is nothing left to review, so the budget controller must not learn from it.
             action, cost, value = "BLOCK", costs["BLOCK"], 0.0
+        DECISIONS.labels(action, model.version).inc()
         return Decision(
             payment=payment,
             decision=action,

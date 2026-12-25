@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+import time
 
 import msgspec
 from aiokafka import AIOKafkaConsumer
+from prometheus_client import Counter, Histogram
 from pydantic import ValidationError
 
 from fraud_detection.common.settings import Settings
@@ -23,11 +25,18 @@ from fraud_detection.features.state_store import (
     StateUnavailable,
     TransactionConflict,
 )
+from fraud_detection.monitoring.metrics import LAST_ROUND, serve_metrics
 from fraud_detection.serving.request import ScoreRequest
 from fraud_detection.serving.scorer import Decision, Scorer
 from fraud_detection.stream.topics import Topics, create_topics, new_producer
 
 log = logging.getLogger(__name__)
+REFUSED = Counter("fraud_payments_refused", "Messages that can never be scored.")
+WAITED = Histogram(
+    "fraud_payment_wait_seconds",
+    "From the moment a payment was put on the topic until it was decided.",
+    buckets=(0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 300),
+)
 
 
 def stop_on_signal() -> asyncio.Event:
@@ -77,10 +86,14 @@ async def run(settings: Settings, scorer: Scorer, store: StateStore, stop: async
     try:
         while not stop.is_set():
             batch = await consumer.getmany(timeout_ms=200, max_records=300)
+            LAST_ROUND.labels("worker").set_to_current_time()
             sent = []
             # One at a time: each payment is part of the history of the next.
             for record in (r for records in batch.values() for r in records):
                 decision = await score_one(record.value or b"", scorer, store, stop)
+                if decision is None:
+                    REFUSED.inc()
+                WAITED.observe(max(time.time() - record.timestamp / 1000, 0))
                 topic = topics.rejected if decision is None else topics.decisions
                 body = record.value if decision is None else msgspec.json.encode(decision)
                 sent.append(await producer.send(topic, body, key=record.key))
@@ -97,6 +110,7 @@ async def run(settings: Settings, scorer: Scorer, store: StateStore, stop: async
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = Settings.from_env()
+    serve_metrics(settings)
     store = RedisStore.connect(settings.redis_url, settings.redis_prefix)
     try:
         await run(settings, Scorer.load(settings), store, stop_on_signal())

@@ -1,0 +1,9 @@
+# Only what the image needs. Data and local settings can never end up in it.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+!configs
+!.streamlit/config.toml
+**/__pycache__

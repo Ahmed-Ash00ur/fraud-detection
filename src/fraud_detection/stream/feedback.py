@@ -22,6 +22,7 @@ from redis.exceptions import RedisError
 
 from fraud_detection.common.settings import Settings
 from fraud_detection.features.redis_store import frozen_key
+from fraud_detection.monitoring.metrics import LAST_ROUND, serve_metrics
 from fraud_detection.stream.schema import SCHEMA
 from fraud_detection.stream.topics import Topics, create_topics, new_producer
 from fraud_detection.stream.worker import stop_on_signal
@@ -82,6 +83,7 @@ async def freeze_job(settings: Settings, pause: Pause) -> None:
         ) as db:
             while await pause():
                 await sync_freezes(db, redis, frozen_key(settings.redis_prefix))
+                LAST_ROUND.labels("feedback: freezes").set_to_current_time()
     finally:
         await redis.aclose()
 
@@ -104,6 +106,7 @@ async def publish_job(settings: Settings, pause: Pause) -> None:
                     )
                 if labels:
                     await db.execute(PUBLISHED, ([label.label_id for label in labels],))
+                LAST_ROUND.labels("feedback: labels").set_to_current_time()
     finally:
         await producer.stop()
 
@@ -130,7 +133,9 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    await run(Settings.from_env(), stop_on_signal())
+    settings = Settings.from_env()
+    serve_metrics(settings)
+    await run(settings, stop_on_signal())
 
 
 if __name__ == "__main__":

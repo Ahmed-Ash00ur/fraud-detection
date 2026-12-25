@@ -25,6 +25,7 @@ import numpy as np
 import polars as pl
 import psycopg
 from numpy.typing import NDArray
+from prometheus_client import Gauge
 
 from fraud_detection.common.config import load_yaml
 from fraud_detection.common.settings import Settings
@@ -38,6 +39,7 @@ from fraud_detection.models.registry import Registry
 from fraud_detection.models.retrain import FIRST_DAY, NEVER, History, RetrainConfig
 from fraud_detection.models.train_lgbm import Model, ModelConfig
 from fraud_detection.monitoring.drift import Reference
+from fraud_detection.monitoring.metrics import LAST_ROUND, serve_metrics
 from fraud_detection.stream.schema import SCHEMA
 
 log = logging.getLogger(__name__)
@@ -67,6 +69,7 @@ FROM (SELECT transaction_id, reported_at, typology FROM fraud_reports
       UNION ALL
       SELECT transaction_id, reported_at, typology FROM current_labels WHERE is_fraud) known
 ORDER BY transaction_id, reported_at"""
+ALARM = Gauge("fraud_tactics_alarm", "1 while fewer reported frauds are stopped than usual.")
 LAST_ENTRY = b"""
 SELECT model_version, learned_until FROM model_log
 WHERE action <> 'kept' ORDER BY entry_id DESC LIMIT 1"""
@@ -104,6 +107,8 @@ class Retrainer:
         self._days: list[Day] = []  # since then, exactly what the live model saw
         db.execute(SCHEMA.encode())
         self._reconcile()
+        last = db.execute(b"SELECT alarm FROM evenings ORDER BY day DESC LIMIT 1").fetchone()
+        ALARM.set(last is not None and last[0])
 
     def _reconcile(self) -> None:
         entry = self.db.execute(LAST_ENTRY).fetchone()
@@ -198,10 +203,15 @@ class Retrainer:
             champion = arena.enter(self.registry.model(version), learned_until)
             contest = self._contest(arena, champion, version, evening)
         self.db.execute(
-            b"INSERT INTO evenings (day, share_stopped, usual_share, alarm, score_psi) "
-            b"VALUES (%s, %s, %s, %s, %s) ON CONFLICT (day) DO NOTHING",
-            (evening, _known(now), _known(usual), alarm, _known(psi)),
-        )
+            b"INSERT INTO evenings (day, ended_at, share_stopped, usual_share, alarm_below, alarm, "
+            b"score_psi) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (day) DO NOTHING",
+            (
+                evening, datetime.fromtimestamp(day_start_ms(self.start, evening + 1) / 1000, UTC),
+                _known(now), _known(usual), _known((1 - self.cfg.drop) * usual), bool(alarm),
+                _known(psi),
+            ),
+        )  # fmt: skip
+        ALARM.set(alarm)
         return contest
 
     def champion(self) -> tuple[str, int]:
@@ -336,6 +346,7 @@ def run(settings: Settings, cfg: RetrainConfig, base: ModelConfig, stop: threadi
     with psycopg.connect(settings.database_url, autocommit=True) as db:
         retrainer = Retrainer(settings, cfg, base, db)
         while not stop.wait(settings.retrain_every_s):
+            LAST_ROUND.labels("retrainer").set_to_current_time()
             for evening in retrainer.finished_days():
                 if stop.is_set():
                     return
@@ -361,6 +372,7 @@ def main() -> None:
             else:
                 print(f"model {roll_back(settings, base, db)} is live and stays until `resume`")
         return
+    serve_metrics(settings)
     stop = threading.Event()
     for name in (signal.SIGINT, signal.SIGTERM):
         signal.signal(name, lambda *_: stop.set())

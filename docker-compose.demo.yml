@@ -1,0 +1,163 @@
+# The whole system and a story to watch, with nothing to install but Docker:
+#
+#   docker compose -f docker-compose.demo.yml up --build -d
+#
+# Dashboard for analysts http://localhost:8501, Grafana http://localhost:3000, API
+# http://localhost:8000/docs. All of it listens on this computer only. It has its own volumes and
+# shares nothing with docker-compose.yml. `down -v` removes everything again.
+name: fraud-demo
+
+x-program: &program
+  image: fraud-detection
+  environment: &environment
+    FRAUD_REDIS_URL: redis://redis:6379/0
+    FRAUD_KAFKA_BOOTSTRAP: redpanda:9092
+    FRAUD_DATABASE_URL: postgresql://fraud:fraud_dev_only@postgres:5432/fraud
+    FRAUD_REVIEW_API_URL: http://review:8001
+    FRAUD_METRICS_PORT: "9100"
+  volumes: ["data:/app/data:ro"]
+  depends_on: &prepared
+    prepare: { condition: service_completed_successfully }
+  # Nothing restarts by itself: Docker would also do it after the computer was switched off, without
+  # the databases. A program that is down raises an alert, and the command above brings it back.
+  restart: "no"
+  init: true
+  mem_limit: 768m
+  healthcheck: &healthcheck
+    test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:9100', timeout=2)"]
+    interval: 5s
+    timeout: 4s
+    retries: 24
+
+services:
+  redis:
+    extends: { file: docker-compose.yml, service: redis }
+    ports: !reset []
+    volumes: ["history:/data"]  # the state after day 73, written once by `prepare`
+
+  redpanda:
+    extends: { file: docker-compose.yml, service: redpanda }
+    ports: !reset []
+
+  postgres:
+    extends: { file: docker-compose.yml, service: postgres }
+    ports: !reset []
+    environment: { POSTGRES_DB: fraud, POSTGRES_USER: fraud, POSTGRES_PASSWORD: fraud_dev_only }
+
+  # Simulates, trains and loads the history the first time, then ends.
+  prepare:
+    <<: *program
+    build: { context: ., dockerfile: deploy/Dockerfile }
+    command: python -m fraud_detection.stream.demo prepare
+    environment: { <<: *environment, FRAUD_DEMO: "yes" }
+    volumes: ["data:/app/data"]
+    depends_on:
+      redis: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    mem_limit: 4g
+    healthcheck: { disable: true }
+
+  api:
+    <<: *program
+    command: >-
+      uvicorn --factory fraud_detection.serving.app:create_default_app --host 0.0.0.0 --port 8000
+      --workers 2 --no-access-log --timeout-keep-alive 75
+    environment: { <<: *environment, PROMETHEUS_MULTIPROC_DIR: /run/metrics }
+    tmpfs: ["/run/metrics:mode=1777"]  # empty at every start, as the shared counters need
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/ready', timeout=2)"]
+
+  worker:
+    <<: *program
+    command: python -m fraud_detection.stream.worker
+
+  sink:
+    <<: *program
+    command: python -m fraud_detection.stream.sink
+
+  budget:
+    <<: *program
+    command: python -m fraud_detection.stream.budget_controller
+
+  feedback:
+    <<: *program
+    command: python -m fraud_detection.stream.feedback
+
+  retrainer:
+    <<: *program
+    command: python -m fraud_detection.stream.retrainer
+    volumes: ["data:/app/data"]
+    mem_limit: 4g
+
+  review:
+    <<: *program
+    command: >-
+      uvicorn --factory fraud_detection.review.app:create_default_app --host 0.0.0.0 --port 8001
+      --no-access-log
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8001/v1/cases', timeout=2)"]
+
+  dashboard:
+    <<: *program
+    command: streamlit run src/fraud_detection/review/dashboard.py --server.address 0.0.0.0
+    ports: ["127.0.0.1:${DASHBOARD_PORT:-8501}:8501"]
+    depends_on:
+      review: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8501/_stcore/health', timeout=2)"]
+
+  # Plays 17 days in about 27 minutes, then ends. DEMO_TPS changes the speed.
+  player:
+    <<: *program
+    command: python -m fraud_detection.stream.demo play --api http://api:8000 --tps ${DEMO_TPS:-250}
+    environment: { <<: *environment, FRAUD_DEMO: "yes" }
+    depends_on:
+      <<: *prepared
+      api: { condition: service_healthy }
+      worker: { condition: service_healthy }
+      sink: { condition: service_healthy }
+      budget: { condition: service_healthy }
+      retrainer: { condition: service_healthy }
+    healthcheck: { disable: true }
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    volumes: ["./deploy/prometheus:/etc/prometheus:ro"]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+    mem_limit: 512m
+
+  # Anyone on this computer may look; nobody can change anything.
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/live_scoring.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards:ro
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+    mem_limit: 768m
+
+volumes:
+  data:     # the simulated world and the models
+  history:  # what Redis knows on the evening of day 73
+  pgdata:

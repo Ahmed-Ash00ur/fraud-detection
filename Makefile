@@ -2,7 +2,7 @@
 EXTRA ?= gpu
 RUN = uv run --extra $(EXTRA)
 
-.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies feedback review dashboard live retraining retrain rollback resume
+.PHONY: setup lint format test check gpu-check up down ps simulate features realism train evaluate pipeline serve graph gnn hybrid seeds compare elliptic ieee export load-state worker sink budget replay load-test policies feedback review dashboard live retraining retrain rollback resume check-alerts demo demo-check demo-down
 SEED ?= 42
 SEEDS ?= 42 1 2 3 4
 
@@ -125,6 +125,21 @@ elliptic:
 
 ieee:
 	$(RUN) python -m fraud_detection.external.validate_ieee --test
+
+# Everything in Docker, with its own data: see docker-compose.demo.yml.
+DEMO = docker compose -f docker-compose.demo.yml
+
+demo:
+	$(DEMO) up --build -d
+
+demo-check:
+	python3 scripts/check_demo.py
+
+demo-down:
+	$(DEMO) down
+
+check-alerts:
+	docker run --rm --entrypoint promtool -v ./deploy/prometheus:/rules:ro prom/prometheus:v3.17.0 test rules /rules/alerts_test.yml
 
 up:
 	docker compose up -d --wait

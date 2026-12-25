@@ -4,12 +4,36 @@ Fraud detection for instant transfers and mobile wallets, built around the probl
 hard in practice: labels that arrive days late, fraudsters who change tactics, and a review team that
 can only look at so many cases a day. See [PLAN.md](PLAN.md) for the full design.
 
-**Status:** Phases 1 to 4 are complete: simulator, point-in-time features, baselines, graph features,
+**Status:** all five phases are complete: simulator, point-in-time features, baselines, graph features,
 GraphSAGE, checks on two public datasets, live scoring over HTTP and Redpanda, the review budget, the
-analyst dashboard and live feedback. From Phase 5, drift detection and automatic retraining are done. Next:
-metrics in Grafana and a one-command demo.
+analyst dashboard, live feedback, drift detection with automatic retraining, monitoring, and a demo in Docker.
 
 ![The analyst dashboard: a queue, one open case with its reasons, and the payments around it](docs/dashboard.jpg)
+
+## See it run
+
+With nothing installed but Docker (Compose 2.24 or newer):
+
+```bash
+docker compose -f docker-compose.demo.yml up --build -d
+```
+
+This starts the whole system and sends it 250 payments a second, a simulated day every minute and a half. Fraudsters
+change their tactics after the first day. The system is not told. About six minutes in, its alarm rings, and it
+trains a new model, tests it against the old one and switches without a restart.
+
+| | |
+| :--- | :--- |
+| Grafana: what the system does and what happens to the money | http://localhost:3000 |
+| Dashboard for analysts, where you can judge cases yourself | http://localhost:8501 |
+| Scoring API | http://localhost:8000/docs |
+
+![Grafana: the share of frauds stopped falls after the change of tactics, and a new model goes into service](docs/grafana.jpg)
+
+The first start took 8 minutes on a laptop, plus the time to download the base images: 3.5 to build, and 4 to
+simulate 90 days, train the first model and load 73 days of history. Later starts take 16 seconds and begin the story again. It needs about 4 GB of
+memory. Everything listens on your own computer only. `docker compose -f docker-compose.demo.yml down -v` removes it all.
+On WSL2, keep a terminal open: WSL shuts down when nothing runs in it, and the demo with it.
 
 ## Results so far
 
@@ -150,12 +174,15 @@ items 29 to 31. Full table: [phase5_retraining.md](reports/phase5_retraining.md)
 
 | | p50 | p95 | p99 | Errors |
 | :--- | ---: | ---: | ---: | ---: |
-| Worst run | 1.2 ms | 3.0 ms | 4.7 ms | 0 of 90,000 in all runs |
+| Worst run | 1.3 ms | 3.0 ms | 4.8 ms | 0 of 90,000 in all runs |
 | Target, set beforehand | < 10 ms | < 25 ms | < 50 ms | 0 |
 
 Requests leave on a fixed schedule and the clock starts when each was due, so a stalled server cannot hide
 its queue. Everything ran on one laptop, without a network in between ([details](reports/phase3_latency.md)).
 
+- **One open question.** In the last of these measurements, 610 of 95,000 decisions were answered but not found on
+  the topic afterwards. It did not happen again in 2 repeats of nearly the same length and 13 short ones, and the cause is unknown.
+  The load test now fails when it happens.
 - **The same features live as in training.** Over 5,000 payments after 10 days of history, all 210,000 values
   from Redis were bit-identical to the training pipeline's. A test in CI checks 1,000 payments.
 - **A crash changes nothing.** With the stream worker and the database writer killed half way through
@@ -191,6 +218,19 @@ minutes, from a device it never used, at 76 times its usual amount. All data is 
 
 How much money the freezes save has not been measured. There is no login: the dashboard and its API only
 listen on your own computer.
+
+### Watching it
+
+- **Two clocks, two sources.** Prometheus knows what the programs do now. What happened to the money comes
+  from PostgreSQL, on the clock of the payments, so a replay that runs a day in 90 seconds and a restart
+  cannot distort it. Each has its own dashboard.
+- **Eight alerts, each with a reason.** A program that is down or hangs, failed or slow answers, a backlog, lost
+  decisions, a full Redis, and changed fraud. The rules have tests of their own in CI.
+- **Tried by breaking it.** With the stream worker stopped for 45 seconds, two alerts rang, the API kept
+  answering, and the 5,000 waiting payments were worked off in about 15 seconds after its return.
+- **What the demo caught:** the program that writes decisions used a whole CPU core, because explaining a
+  handful of payments woke up 20 threads each time. With one thread it uses a fifth.
+- **CI starts the demo too,** on an empty machine, and checks that every panel of both dashboards shows data.
 
 ### How far to trust this
 
@@ -234,6 +274,8 @@ flowchart LR
     REG -->|"live model"| API & W
     PG <--> RA["Analyst API"] <--> UI["Dashboard<br/>Streamlit"]
     PG --> F["Feedback worker"] -->|"frozen accounts and devices"| R
+    API & W -->|"metrics"| M["Prometheus<br/>alerts"] --> GR["Grafana"]
+    PG -->|"read only"| GR
     F --> L[["Redpanda<br/>labels"]]
 ```
 
@@ -279,10 +321,12 @@ make up             # Redpanda, Redis and PostgreSQL in Docker; make down stops 
 make load-state     # 60 days of payments into Redis, about two minutes
 make live           # everything: scoring API on http://localhost:8000/docs, workers and the
                     # dashboard on http://localhost:8501
-make replay         # in a second terminal: sends payments from day 60 on, 30 a second
+make replay         # in a second terminal: sends the payments after day 60, 30 a second
                     # to see a retraining: `make load-state LIVE_DAY=73`, `make live` and
                     # `make replay LIVE_DAY=73 TPS=800`; the alarm comes after about two minutes
 make rollback       # the model before this one goes live again and stays until `make resume`
+make demo           # the whole system in Docker, as above; demo-check tests it, demo-down stops it
+make check-alerts   # tests of the alert rules
 make load-test      # the latency table; first `make seeds SEEDS=101`
 ```
 

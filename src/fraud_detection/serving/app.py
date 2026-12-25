@@ -14,7 +14,10 @@ from contextlib import asynccontextmanager
 from typing import Protocol
 
 from fastapi import FastAPI, HTTPException
+from prometheus_client import CONTENT_TYPE_LATEST, Histogram
 from pydantic import BaseModel
+from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from fraud_detection.common.settings import Settings
 from fraud_detection.decisioning.cost_engine import Action
@@ -24,9 +27,18 @@ from fraud_detection.features.state_store import (
     StateUnavailable,
     TransactionConflict,
 )
+from fraud_detection.monitoring.metrics import ANSWER_TIMES, exposition
 from fraud_detection.serving.request import ScoreRequest
 from fraud_detection.serving.scorer import Decision, Scorer
 from fraud_detection.stream.publisher import DecisionPublisher
+
+SCORE = "/v1/score"
+REQUESTS = Histogram(
+    "fraud_request_seconds",
+    "Time to answer a payment inside the API, from the first byte handled to the last one sent.",
+    ["status"],
+    buckets=ANSWER_TIMES,
+)
 
 
 class ScoreResponse(BaseModel):
@@ -38,6 +50,30 @@ class ScoreResponse(BaseModel):
     frozen: str | None  # payer, payee or device, when an analyst froze it
     model_version: str
     latency_ms: float
+
+
+class Timed:
+    """Times every request for a score, also those refused before the endpoint sees them."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] != SCORE:
+            await self._app(scope, receive, send)
+            return
+        started, status = time.perf_counter(), "500"
+
+        async def note_status(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = str(message["status"])
+            await send(message)
+
+        try:
+            await self._app(scope, receive, note_status)
+        finally:
+            REQUESTS.labels(status).observe(time.perf_counter() - started)
 
 
 class Publisher(Protocol):
@@ -71,7 +107,8 @@ def create_app(
         if isinstance(store, RedisStore):
             await store.close()
 
-    app = FastAPI(title="Fraud scoring", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Fraud scoring", version="0.5.0", lifespan=lifespan)
+    app.add_middleware(Timed)
 
     @app.get("/health")
     async def health() -> dict[str, str | int]:
@@ -84,7 +121,11 @@ def create_app(
             raise HTTPException(503, "customer history is not loaded")
         return {"status": "ready", "model_version": scorer.version}
 
-    @app.post("/v1/score")
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        return Response(exposition(), media_type=CONTENT_TYPE_LATEST)
+
+    @app.post(SCORE)
     async def score(request: ScoreRequest) -> ScoreResponse:
         started = time.perf_counter()
         payment = request.payment()

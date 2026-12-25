@@ -8,6 +8,7 @@ import logging
 import msgspec
 from aiokafka import AIOKafkaProducer
 from aiokafka.errors import KafkaError
+from prometheus_client import Counter
 
 from fraud_detection.common.settings import Settings
 from fraud_detection.serving.scorer import Decision
@@ -16,6 +17,8 @@ from fraud_detection.stream.topics import Topics, create_topics, new_producer
 log = logging.getLogger(__name__)
 QUEUE_SIZE = 20_000
 STOP_TIMEOUT_S = 10.0
+PUBLISHED = Counter("fraud_decisions_published", "Decisions of the API that reached the topic.")
+LOST = Counter("fraud_decisions_lost", "Decisions of the API that were answered but not recorded.")
 
 
 class DecisionPublisher:
@@ -51,6 +54,7 @@ class DecisionPublisher:
 
     def _lost(self, n: int) -> None:
         self.unpublished += n
+        LOST.inc(n)
         log.error("%d decisions were not published so far", self.unpublished)
 
     async def _connect(self) -> AIOKafkaProducer:
@@ -73,6 +77,7 @@ class DecisionPublisher:
                 while not self._queue.empty() and len(batch) < 500:
                     batch.append(self._queue.get_nowait())
                 await self._send(producer, batch)
+                PUBLISHED.inc(len(batch))
                 self._pending -= len(batch)
                 for _ in batch:
                     self._queue.task_done()
